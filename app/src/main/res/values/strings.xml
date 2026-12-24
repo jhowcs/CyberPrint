@@ -79,4 +79,16 @@
     <string name="link_blocked">This print request was refused: it tries to open the cash drawer or change printer settings.</string>
     <string name="err_queue_full">Too many prints are waiting. This one was not accepted: try again in a moment.</string>
     <string name="err_check_paper">The connection failed while printing. Check the paper before printing again.</string>
+    <string name="picker_printers">Printers</string>
+    <string name="picker_paired">Paired devices</string>
+    <string name="picker_new">Just paired</string>
+    <string name="picker_show_others">Show other devices (%1$d)</string>
+    <string name="picker_hide_others">Hide other devices</string>
+    <string name="picker_none_likely">No paired device looks like a printer, so all of them are listed. Choose yours or pair a new one.</string>
+    <string name="picker_current">Current printer</string>
+    <string name="picker_unnamed">Unnamed device</string>
+    <string name="picker_grant_permission">Allow Bluetooth</string>
+    <string name="state_expanded">Expanded</string>
+    <string name="state_collapsed">Collapsed</string>
+    <string name="status_chosen">Printer selected. Print a test to check it.</string>
 </resources>
