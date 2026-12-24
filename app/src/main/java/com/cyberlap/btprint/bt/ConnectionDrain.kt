@@ -1,0 +1,106 @@
+package com.cyberlap.btprint.bt
+
+/**
+ * Pure drain timing rules for Bluetooth RFCOMM links.
+ *
+ * When a kept-open link is deliberately closed (switching printers, turning off
+ * keep-connection, or closing after a job), we wait the remainder of the normal
+ * drain window counted from the last write so the phone's RFCOMM buffer finishes
+ * flushing the end of the receipt.
+ */
+internal object ConnectionDrain {
+    fun drainWindowMs(totalBytes: Int, slowMode: Boolean): Long {
+        val bytes = totalBytes.coerceAtLeast(0).toLong()
+        return if (slowMode) (1_500L + bytes / 10L).coerceAtMost(45_000L)
+        else (600L + bytes / 40L).coerceAtMost(15_000L)
+    }
+
+    fun remainingDrainMs(drainUntilMs: Long, nowMs: Long, alive: Boolean): Long {
+        if (!alive) return 0L
+        return (drainUntilMs - nowMs).coerceAtLeast(0L)
+    }
+}
+
+/**
+ * Manages the single cached Bluetooth connection under one lock, with remaining-drain
+ * waits before deliberate closes and generation-guarded idle cleanup.
+ *
+ * Generic over the underlying link [S] so printer-switch ordering (A -> B, A -> B -> A)
+ * and drain timing can be unit-tested with fakes.
+ */
+internal class LinkPool<S>(
+    private val clock: () -> Long,
+    private val sleep: (Long) -> Unit,
+    private val isHealthy: (S) -> Boolean,
+    private val closeLink: (S) -> Unit,
+    private val log: (String) -> Unit = {},
+) {
+    internal class Entry<S>(val mac: String, val link: S) {
+        var drainUntilMs: Long = 0L
+    }
+
+    private val lock = Any()
+    private var held: Entry<S>? = null
+    private var idleGen: Long = 0L
+
+    fun <T> withLock(block: () -> T): T = synchronized(lock) { block() }
+
+    /** Must be called under [withLock]. Returns a healthy link for [mac] and whether it was reused. */
+    fun acquire(mac: String, connect: () -> S): Pair<Entry<S>, Boolean> {
+        held?.let { h ->
+            if (h.mac == mac && isHealthy(h.link)) {
+                log("reusing open connection to $mac")
+                return h to true
+            }
+            val different = h.mac != mac
+            closeHeld(why = if (different) "different printer" else "dead", drain = different)
+        }
+        val entry = Entry(mac, connect())
+        held = entry
+        return entry to false
+    }
+
+    /** Must be called under [withLock] right after bytes are flushed to [entry]. */
+    fun recordWrite(entry: Entry<S>, totalBytes: Int, slowMode: Boolean) {
+        entry.drainUntilMs = clock() + ConnectionDrain.drainWindowMs(totalBytes, slowMode)
+    }
+
+    /** Must be called under [withLock]. */
+    fun disarmIdle() {
+        idleGen++
+    }
+
+    /** Must be called under [withLock]. Returns a token to pass to [closeIdle]. */
+    fun armIdle(): Long = ++idleGen
+
+    /** Must be called under [withLock]. */
+    fun closeHeld(why: String, drain: Boolean) {
+        val h = held ?: return
+        if (drain) {
+            val waitMs = ConnectionDrain.remainingDrainMs(h.drainUntilMs, clock(), isHealthy(h.link))
+            if (waitMs > 0L) {
+                log("drain ${waitMs}ms before close ($why)")
+                sleep(waitMs)
+            }
+        }
+        held = null
+        closeLink(h.link)
+        log("connection closed ($why)")
+    }
+
+    /** Closes the cached link if [shouldClose] returns true for its MAC under the lock. */
+    fun disconnectIf(why: String = "manual", shouldClose: (String) -> Boolean) = synchronized(lock) {
+        val h = held ?: return@synchronized
+        if (!shouldClose(h.mac)) return@synchronized
+        idleGen++
+        closeHeld(why, drain = true)
+    }
+
+    /** Closes the cached link only if no newer job or disconnect has run since [expectedGen]. */
+    fun closeIdle(expectedGen: Long) = synchronized(lock) {
+        if (idleGen != expectedGen) return@synchronized
+        closeHeld("idle", drain = true)
+    }
+
+    internal fun heldMacForTest(): String? = synchronized(lock) { held?.mac }
+}
