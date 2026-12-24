@@ -26,7 +26,16 @@ JDK 17 and Android SDK platform 35.
 
 A release build needs `IORDER_KEYSTORE_FILE` (PKCS12 path), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`, and fails without them.
 
-GitHub Actions builds a debug APK for every pull request. Signed builds run only from `main` and `v*` tags, using the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`; a tag also publishes a GitHub release. `versionCode` is `run number * 100 + attempt`, so do not rename the workflow file (that restarts the run number).
+GitHub Actions builds a debug APK for every pull request. Signed builds run only for version tags, using the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` and publish a GitHub release. `versionCode` is `run number * 100 + attempt`, so do not rename the workflow file (that restarts the run number).
+
+## Versions and releases
+
+The version lives in the `VERSION` file, and [CHANGELOG.md](CHANGELOG.md) needs an entry for it. Tag a commit that is on `main`, then approve the signed build.
+
+- **Test build:** `git tag v1.0.0-rc.1 origin/main && git push origin v1.0.0-rc.1` (a GitHub pre-release; next is `-rc.2`).
+- **Release:** first replace "not released yet" in the changelog with the date and merge that, then `git tag v1.0.0 origin/main && git push origin v1.0.0`.
+
+Any other tag format, a version that differs from `VERSION`, a commit outside `main` or a missing changelog entry stops the build before signing.
 
 ## Credits and licence
 

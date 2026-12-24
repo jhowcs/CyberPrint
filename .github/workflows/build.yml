@@ -23,6 +23,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      - name: Tag rules
+        run: bash .github/scripts/test-check-tag.sh
       - name: Unit tests, lint and debug APK
         run: |
           ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
@@ -32,11 +34,37 @@ jobs:
           name: iorder-print-debug
           path: iorder-print-debug.apk
 
+  # Runs without secrets and must pass before the signing job can start.
+  check-tag:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    outputs:
+      suffix: ${{ steps.check.outputs.suffix }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # Full history, so that "is this commit on main" can be answered.
+          fetch-depth: 0
+      - name: Check the tag, version and changelog
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          NOTES_FILE: release-notes.md
+        run: bash .github/scripts/check-tag.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
   signed:
-    needs: test
-    # The signing secrets exist only in this protected environment (main and v* tags, reviewed).
+    needs: [test, check-tag]
+    # The signing secrets exist only in this protected environment (reviewed).
     environment: signing
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -68,6 +96,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          IORDER_VERSION_SUFFIX: ${{ needs.check-tag.outputs.suffix }}
         run: |
           set -euo pipefail
           export IORDER_KEYSTORE_FILE="$RUNNER_TEMP/iorder-print.p12"
@@ -81,10 +110,11 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/iorder-print.p12"
 
-      - name: Print signing certificate fingerprint
+      - name: Print version and signing certificate fingerprint
         run: |
           set -euo pipefail
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/aapt" dump badging iorder-print.apk | sed -n '1p'
           "$tools/apksigner" verify --print-certs iorder-print.apk | grep -i 'SHA-256'
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -94,8 +124,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: signed
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check-tag, signed]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -103,7 +133,17 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: iorder-print
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-notes
       - name: Attach APK to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" iorder-print.apk --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          # A test build is never shown as the latest release.
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" iorder-print.apk --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${flags[@]}"
