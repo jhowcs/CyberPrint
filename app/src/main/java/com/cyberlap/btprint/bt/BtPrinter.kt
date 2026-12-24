@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.cyberlap.btprint.AppLog
+import com.cyberlap.btprint.R
+import com.cyberlap.btprint.print.PrintException
 import java.io.IOException
 import java.util.UUID
 
@@ -60,7 +62,7 @@ class BtPrinter(private val ctx: Context) {
                 } catch (_: Exception) {}
                 if (alive) AppLog.i("BT", "printer closed the link")
                 alive = false
-            }, "cyberprint-bt-reader").apply { isDaemon = true; start() }
+            }, "iorderprint-bt-reader").apply { isDaemon = true; start() }
         }
 
         private fun closeHeld(why: String) {
@@ -84,9 +86,9 @@ class BtPrinter(private val ctx: Context) {
     @SuppressLint("MissingPermission")
     @Throws(IOException::class)
     fun print(mac: String, chunks: List<ByteArray>, interChunkDelayMs: Long = 0, pace: Boolean = false, keepOpen: Boolean = true) {
-        if (!hasPermission(ctx)) throw IOException("Bluetooth permission not granted")
-        val adapter = adapter(ctx) ?: throw IOException("Bluetooth not available")
-        if (!adapter.isEnabled) throw IOException("Bluetooth is off")
+        if (!hasPermission(ctx)) throw PrintException(R.string.need_permission)
+        val adapter = adapter(ctx) ?: throw PrintException(R.string.err_no_bluetooth)
+        if (!adapter.isEnabled) throw PrintException(R.string.err_bluetooth_off)
         try { adapter.cancelDiscovery() } catch (_: Exception) {}
 
         synchronized(lock) {

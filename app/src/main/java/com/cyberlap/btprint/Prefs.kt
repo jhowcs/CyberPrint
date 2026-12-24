@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 
 class Prefs(ctx: Context) {
-    private val sp = ctx.getSharedPreferences("cyberprint", Context.MODE_PRIVATE)
+    private val sp = ctx.getSharedPreferences("iorder_print", Context.MODE_PRIVATE)
 
     var printerMac: String?
         get() = sp.getString("mac", null)

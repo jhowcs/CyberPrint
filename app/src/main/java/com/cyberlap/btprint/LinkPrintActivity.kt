@@ -1,127 +1,64 @@
 package com.cyberlap.btprint
 
+import android.app.Activity
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
-import android.util.Base64
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
+import com.cyberlap.btprint.bt.BtPrinter
+import com.cyberlap.btprint.print.JobRunnerService
 import com.cyberlap.btprint.print.PrintPipeline
-import com.cyberlap.btprint.text.TextRenderer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
+import com.cyberlap.btprint.print.PrintFailure
 
 /**
- * Deep-link entry point so any web page can print with one tap, bypassing the
- * system print dialog entirely (which some ROMs block for third-party services).
+ * One-tap entry point for the iOrder web app. From Chrome:
  *
- *   cyberprint://print?html=<base64 or percent-encoded HTML>   render HTML and print
- *   cyberprint://print?url=<page url>                          load page and print
- *   cyberprint://print?pdf=<pdf url>                           download PDF and print
- *   cyberprint://print?text=<text>                             print plain text
+ *   intent:base64,<data>#Intent;scheme=iorderprint;package=br.app.iorder.print;end;
  *
- * Optional: &width=58|80  &copies=N  &b64=1 (html/text are base64)
- *
- * From Chrome use an intent: URL so the fallback can point at the download page:
- *   intent://print?html=...#Intent;scheme=cyberprint;package=com.cyberlap.btprint;end
+ * The bytes go to the printer unchanged. Never log the payload.
  */
-class LinkPrintActivity : AppCompatActivity() {
+class LinkPrintActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
-        val uri = intent?.data
-        AppLog.i("Link", "received ${uri?.scheme}://${uri?.host}${uri?.path} params=${uri?.queryParameterNames}")
-        if (uri == null) { finish(); return }
-
-        val prefs = Prefs(this)
-        if (prefs.printerMac == null) {
-            Toast.makeText(this, R.string.no_printer, Toast.LENGTH_LONG).show()
-            startActivity(Intent(this, MainActivity::class.java))
-            finish(); return
-        }
-
-        val b64 = uri.getQueryParameter("b64") == "1"
-        val widthMm = uri.getQueryParameter("width")?.toIntOrNull() ?: prefs.paperMm
-        val copies = uri.getQueryParameter("copies")?.toIntOrNull()?.coerceIn(1, 10) ?: 1
-        val html = uri.getQueryParameter("html")?.let { if (b64 || looksBase64(it)) decode(it) else it }
-        val url = uri.getQueryParameter("url")
-        val pdf = uri.getQueryParameter("pdf")
-        val text = uri.getQueryParameter("text")?.let { if (b64 || looksBase64(it)) decode(it) else it }
-
-        when {
-            !html.isNullOrBlank() || !url.isNullOrBlank() -> {
-                startActivity(
-                    Intent(this, WebPrintActivity::class.java)
-                        .putExtra(WebPrintActivity.EXTRA_HTML, html)
-                        .putExtra(WebPrintActivity.EXTRA_URL, url)
-                        .putExtra(WebPrintActivity.EXTRA_AUTO, true)
-                        .putExtra(WebPrintActivity.EXTRA_WIDTH_MM, widthMm)
-                        .putExtra(WebPrintActivity.EXTRA_COPIES, copies)
-                )
-                finish()
-            }
-            !pdf.isNullOrBlank() -> printPdf(pdf, widthMm, copies)
-            !text.isNullOrBlank() -> printText(text, widthMm, copies)
-            else -> { Toast.makeText(this, R.string.nothing_to_print, Toast.LENGTH_SHORT).show(); finish() }
-        }
-    }
-
-    private fun printPdf(pdfUrl: String, widthMm: Int, copies: Int) {
-        Toast.makeText(this, R.string.status_printing, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val r = withContext(Dispatchers.IO) {
-                runCatching {
-                    val pipeline = PrintPipeline(this@LinkPrintActivity)
-                    val conn = URL(pdfUrl).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 15_000; conn.readTimeout = 30_000
-                    val tmp = conn.inputStream.use { pipeline.copyToTemp(it, "link.pdf") }
-                    val dots = Prefs.dotsFor(widthMm)
-                    val pages = ArrayList<android.graphics.Bitmap>()
-                    pipeline.renderPdf(tmp, dots) { pages += it }
-                    tmp.delete()
-                    repeat(copies) { pipeline.printBitmaps(pages, dots) }
-                    pages.forEach { it.recycle() }
-                }
-            }
-            report(r)
-        }
-    }
-
-    private fun printText(text: String, widthMm: Int, copies: Int) {
-        Toast.makeText(this, R.string.status_printing, Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val r = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dots = Prefs.dotsFor(widthMm)
-                    val bmp = TextRenderer.render(text, dots)
-                    repeat(copies) { PrintPipeline(this@LinkPrintActivity).printBitmaps(listOf(bmp), dots) }
-                    bmp.recycle()
-                }
-            }
-            report(r)
-        }
-    }
-
-    private fun report(r: Result<Unit>) {
-        r.onSuccess { Toast.makeText(this, R.string.status_done, Toast.LENGTH_SHORT).show() }
-            .onFailure {
-                AppLog.e("Link", "print failed", it)
-                Toast.makeText(this, getString(R.string.status_error, it.message), Toast.LENGTH_LONG).show()
-            }
+        // A recreated or history-relaunched activity must not print the receipt again.
+        val replay = savedInstanceState != null ||
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (!replay) handle()
         finish()
     }
 
-    private fun looksBase64(s: String) =
-        s.length > 16 && !s.contains('<') && !s.contains(' ') && s.matches(Regex("^[A-Za-z0-9+/=_-]+$"))
-
-    private fun decode(s: String): String = try {
-        String(Base64.decode(s, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
-    } catch (_: Exception) {
-        try { String(Base64.decode(s, Base64.DEFAULT), Charsets.UTF_8) } catch (_: Exception) { s }
+    private fun handle() {
+        val bytes = when (val r = PrintLink.parse(intent.dataString)) {
+            is PrintLink.Result.Ok -> r.bytes
+            PrintLink.Result.Empty -> return reject(R.string.link_empty)
+            PrintLink.Result.Malformed -> return reject(R.string.link_malformed)
+            PrintLink.Result.TooLarge -> return reject(R.string.link_too_large)
+        }
+        AppLog.i("Link", "accepted ${bytes.size} bytes")
+        val app = applicationContext
+        val mac = Prefs(app).printerMac
+        if (mac == null || !BtPrinter.hasPermission(app)) {
+            toast(if (mac == null) R.string.no_printer else R.string.need_permission)
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        toast(R.string.status_printing)
+        JobRunnerService.enqueue(app) {
+            try {
+                PrintPipeline(app).send(listOf(bytes), mac)
+                Prefs(app).lastError = null
+            } catch (e: Exception) {
+                AppLog.e("Link", "print failed", e)
+                PrintFailure.report(app, app.getString(R.string.app_name), e)
+            }
+        }
     }
+
+    private fun reject(message: Int) {
+        AppLog.e("Link", "rejected: ${resources.getResourceEntryName(message)}")
+        toast(message)
+    }
+
+    private fun toast(message: Int) = Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
 }

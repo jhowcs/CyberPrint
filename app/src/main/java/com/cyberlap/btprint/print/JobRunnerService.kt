@@ -13,6 +13,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.cyberlap.btprint.AppLog
 import com.cyberlap.btprint.R
+import com.cyberlap.btprint.bt.BtPrinter
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
@@ -41,6 +42,8 @@ class JobRunnerService : Service() {
          * foreground service keeps the process alive so binding is instant.
          */
         fun startReady(ctx: Context) {
+            // Android 14+ kills the app if this service type starts without Bluetooth access.
+            if (!BtPrinter.hasPermission(ctx)) return
             try {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, JobRunnerService::class.java).setAction(ACTION_READY))
             } catch (e: Exception) {
@@ -54,17 +57,22 @@ class JobRunnerService : Service() {
         }
 
         fun enqueue(ctx: Context, work: Runnable) {
+            if (!BtPrinter.hasPermission(ctx)) {
+                Thread(work, "iorderprint-fallback").start()
+                return
+            }
             queue.add(work)
             try {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, JobRunnerService::class.java))
             } catch (e: Exception) {
                 AppLog.e("Runner", "cannot start foreground service, running inline", e)
-                Thread(work, "cyberprint-fallback").start()
+                Thread(work, "iorderprint-fallback").start()
             }
         }
 
         /** Keep the process un-frozen while the system print dialog is open. */
         fun keepAlive(ctx: Context) {
+            if (!BtPrinter.hasPermission(ctx)) return
             try {
                 ContextCompat.startForegroundService(ctx, Intent(ctx, JobRunnerService::class.java).setAction(ACTION_KEEPALIVE))
             } catch (e: Exception) {
@@ -104,7 +112,7 @@ class JobRunnerService : Service() {
                     try { work.run() } catch (t: Throwable) { AppLog.e("Runner", "job crashed", t) }
                 }
                 handler.post { stopIfIdle() }
-            }, "cyberprint-runner").also { it.start() }
+            }, "iorderprint-runner").also { it.start() }
         }
         return if (readyMode) START_STICKY else START_NOT_STICKY
     }

@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import com.cyberlap.btprint.AppLog
 import com.cyberlap.btprint.Prefs
+import com.cyberlap.btprint.R
 import com.cyberlap.btprint.bt.BtPrinter
 import com.cyberlap.btprint.escpos.EscPos
 import com.cyberlap.btprint.escpos.ImageUtils
@@ -72,7 +73,7 @@ class PrintPipeline(private val ctx: Context) {
 
     @Throws(IOException::class)
     fun send(chunks: List<ByteArray>, macOverride: String? = null) {
-        val mac = macOverride ?: prefs.printerMac ?: throw IOException("No printer selected")
+        val mac = macOverride ?: prefs.printerMac ?: throw PrintException(R.string.no_printer)
         // Pacing is opt-in (slow mode): device logs proved link timing is not
         // what loses job tails, so full-speed transfer is the default.
         val pace = prefs.slowMode
@@ -81,24 +82,10 @@ class PrintPipeline(private val ctx: Context) {
         AppLog.i("Pipeline", "send complete")
     }
 
-    /** Plain-ASCII diagnostic: proves whether the printer speaks ESC/POS at all. */
-    @Throws(IOException::class)
-    fun printRawTest() {
-        val chunks = ArrayList<ByteArray>()
-        chunks += EscPos.init
-        chunks += EscPos.alignCenter()
-        chunks += EscPos.text("CyberPrint RAW TEST\n")
-        chunks += EscPos.alignLeft()
-        chunks += EscPos.text("ESC/POS OK - 0123456789\nIf you can read this,\nthe printer accepts ESC/POS.\n")
-        chunks += EscPos.feed(4)
-        if (prefs.autoCut) chunks += EscPos.cut()
-        send(chunks)
-    }
-
     /** Convenience: fit arbitrary bitmaps to paper width, build and send. */
     @Throws(IOException::class)
     fun printBitmaps(src: List<Bitmap>, dots: Int = prefs.dots, macOverride: String? = null) {
-        if (src.isEmpty()) throw IOException("Nothing to print")
+        if (src.isEmpty()) throw PrintException(R.string.nothing_to_print)
         val sized = src.map { ImageUtils.fitToWidth(it, dots) }
         try {
             send(buildJob(sized), macOverride)

@@ -28,6 +28,14 @@
             android:orientation="vertical"
             android:padding="16dp">
 
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:text="@string/status_idle"
+                android:textAppearance="?attr/textAppearanceTitleMedium" />
+
             <!-- Printer card -->
             <com.google.android.material.card.MaterialCardView
                 style="?attr/materialCardViewElevatedStyle"
@@ -79,7 +87,6 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Paper & settings card -->
             <com.google.android.material.card.MaterialCardView
                 style="?attr/materialCardViewElevatedStyle"
                 android:layout_width="match_parent"
@@ -95,7 +102,6 @@
                         android:layout_height="wrap_content"
                         android:text="@string/section_paper"
                         android:textAppearance="?attr/textAppearanceTitleMedium" />
-
                     <com.google.android.material.button.MaterialButtonToggleGroup
                         android:id="@+id/paperGroup"
                         android:layout_width="match_parent"
@@ -119,6 +125,68 @@
                             android:text="@string/paper_80" />
                     </com.google.android.material.button.MaterialButtonToggleGroup>
 
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnEnableService"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/enable_service" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAutoStart"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/autostart_btn" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTest"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/test_print" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="12dp"
+                android:text="@string/how_to_chrome"
+                android:textAppearance="?attr/textAppearanceBodySmall" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAdvanced"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/advanced_show" />
+
+            <LinearLayout
+                android:id="@+id/advanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+            <com.google.android.material.card.MaterialCardView
+                style="?attr/materialCardViewElevatedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/section_dialog_only"
+                        android:textAppearance="?attr/textAppearanceTitleMedium" />
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/dialog_only_note"
+                        android:textAppearance="?attr/textAppearanceBodySmall" />
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -184,7 +252,6 @@
                         android:stepSize="1"
                         android:valueFrom="0"
                         android:valueTo="12" />
-
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/swDither"
                         android:layout_width="match_parent"
@@ -201,96 +268,51 @@
                         android:layout_height="wrap_content"
                         android:text="@string/cash_drawer" />
                     <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/swSlow"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/slow_mode" />
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/swReady"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/always_ready" />
-                    <com.google.android.material.materialswitch.MaterialSwitch
-                        android:id="@+id/swKeep"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/keep_connection" />
-                    <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/swSingle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/single_raster" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-
-            <!-- Actions -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnAutoStart"
+            <com.google.android.material.card.MaterialCardView
+                style="?attr/materialCardViewElevatedStyle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:backgroundTint="@color/secondary"
-                android:text="@string/autostart_btn" />
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnEnableService"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/enable_service" />
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnTest"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/test_print" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnRawTest"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/raw_test" />
-
+                android:layout_marginBottom="12dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="16dp">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/section_all_jobs"
+                        android:textAppearance="?attr/textAppearanceTitleMedium" />
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/swSlow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/slow_mode" />
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/swKeep"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/keep_connection" />
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/swReady"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/always_ready" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnLog"
                 style="?attr/materialButtonOutlinedStyle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/open_log" />
-
-            <!-- Quick text -->
-            <com.google.android.material.textfield.TextInputLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:hint="@string/quick_text">
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/quickText"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="top|start"
-                    android:inputType="textMultiLine"
-                    android:minLines="3" />
-            </com.google.android.material.textfield.TextInputLayout>
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnPrintText"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/print_text" />
-
-            <TextView
-                android:id="@+id/status"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="@string/status_idle"
-                android:textAppearance="?attr/textAppearanceBodyMedium" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="@string/how_to_chrome"
-                android:textAppearance="?attr/textAppearanceBodySmall" />
+            </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

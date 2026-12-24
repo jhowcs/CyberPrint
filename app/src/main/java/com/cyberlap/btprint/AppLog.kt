@@ -19,7 +19,7 @@ object AppLog {
     @Volatile private var file: File? = null
 
     fun init(ctx: Context) {
-        if (file == null) file = File(ctx.applicationContext.filesDir, "cyberprint.log")
+        if (file == null) file = File(ctx.applicationContext.filesDir, "iorder-print.log")
     }
 
     fun file(ctx: Context): File { init(ctx); return file!! }
@@ -35,7 +35,7 @@ object AppLog {
         val f = file ?: return
         try {
             if (f.length() > MAX_BYTES) {
-                val old = File(f.parentFile, "cyberprint.log.1")
+                val old = File(f.parentFile, "iorder-print.log.1")
                 old.delete(); f.renameTo(old)
             }
             val sb = StringBuilder()
@@ -51,14 +51,14 @@ object AppLog {
 
     fun read(ctx: Context, maxChars: Int = 120_000): String {
         val f = file(ctx)
-        val old = File(f.parentFile, "cyberprint.log.1")
+        val old = File(f.parentFile, "iorder-print.log.1")
         val text = (if (old.exists()) old.readText() else "") + (if (f.exists()) f.readText() else "")
         return if (text.length > maxChars) text.takeLast(maxChars) else text
     }
 
     fun clear(ctx: Context) {
         val f = file(ctx)
-        File(f.parentFile, "cyberprint.log.1").delete()
+        File(f.parentFile, "iorder-print.log.1").delete()
         f.delete()
     }
 }
