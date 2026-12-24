@@ -20,8 +20,21 @@ version=$(tr -d '[:space:]' < VERSION)
 git merge-base --is-ancestor "${SHA:?SHA is required}" "${MAIN_REF:-origin/main}" ||
   fail "The tagged commit is not on main"
 
+# Strip trailing CR so CRLF-edited changelogs still match bare "## X.Y.Z" headings.
+heading=$(awk -v v="$base" '{ sub(/\r$/, "") } /^## / && $2 == v { print; exit }' CHANGELOG.md)
+[[ -n "$heading" ]] || fail "CHANGELOG.md has no entry for $base"
+
+if [[ -z "$suffix" ]]; then
+  if [[ ! "$heading" =~ (^|[^0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}([^0-9]|$) ]]; then
+    fail "Final tag $TAG needs a YYYY-MM-DD release date on the '## $base' heading in CHANGELOG.md"
+  fi
+  if printf '%s\n' "$heading" | grep -qiE 'not released yet|ainda n(a|ã|Ã)o lan(c|ç|Ç)ada'; then
+    fail "Final tag $TAG cannot use a 'not released yet' heading in CHANGELOG.md"
+  fi
+fi
+
 # The entry is everything between "## X.Y.Z ..." and the next "## " heading.
-notes=$(awk -v v="$base" '/^## / { inside = ($2 == v); next } inside' CHANGELOG.md)
+notes=$(awk -v v="$base" '{ sub(/\r$/, "") } /^## / { inside = ($2 == v); next } inside' CHANGELOG.md)
 [[ "$notes" =~ [^[:space:]] ]] || fail "CHANGELOG.md has no entry for $base"
 
 prerelease=false

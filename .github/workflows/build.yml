@@ -33,6 +33,7 @@ jobs:
         with:
           name: iorder-print-debug
           path: iorder-print-debug.apk
+          overwrite: true
 
   # Runs without secrets and must pass before the signing job can start.
   check-tag:
@@ -54,11 +55,31 @@ jobs:
           SHA: ${{ github.sha }}
           NOTES_FILE: release-notes.md
         run: bash .github/scripts/check-tag.sh
+      - name: Check that no GitHub release already exists for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          status=$(curl -sS --connect-timeout 15 --max-time 30 -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG") || {
+              echo "::error::Failed to check whether GitHub release $TAG already exists (network error)"
+              exit 1
+            }
+          case "$status" in
+            404) echo "OK: no GitHub release exists yet for $TAG" ;;
+            200) echo "::error::GitHub release $TAG already exists; create a new tag instead"; exit 1 ;;
+            *)   echo "::error::Could not check whether GitHub release $TAG exists (HTTP $status)"; exit 1 ;;
+          esac
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-notes
           path: release-notes.md
           if-no-files-found: error
+          overwrite: true
 
   signed:
     needs: [test, check-tag]
@@ -110,18 +131,19 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/iorder-print.p12"
 
-      - name: Print version and signing certificate fingerprint
+      - name: Verify version and signing certificate fingerprint
         run: |
           set -euo pipefail
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$tools/aapt" dump badging iorder-print.apk | sed -n '1p'
-          "$tools/apksigner" verify --print-certs iorder-print.apk | grep -i 'SHA-256'
+          bash .github/scripts/check-apk-signer.sh "$tools/apksigner" iorder-print.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: iorder-print
           path: iorder-print.apk
           if-no-files-found: error
+          overwrite: true
 
   release:
     needs: [check-tag, signed]
@@ -130,20 +152,26 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: iorder-print
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-notes
-      - name: Attach APK to the GitHub release
+          path: notes
+      - name: Verify tag still points to this commit and attach APK to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
         run: |
           set -euo pipefail
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME moved to $tag_sha (expected $GITHUB_SHA)"
+            exit 1
+          fi
           # A test build is never shown as the latest release.
           flags=()
           if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease --latest=false); fi
           gh release create "$GITHUB_REF_NAME" iorder-print.apk --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${flags[@]}"
+            --title "$GITHUB_REF_NAME" --notes-file notes/release-notes.md "${flags[@]}"

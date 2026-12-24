@@ -12,8 +12,9 @@ val canSignRelease = keystoreFile != null && keystorePassword != null && signing
 // The one source of the version. CI adds "-rc.N" for test builds.
 val baseVersion = rootProject.file("VERSION").readText().trim()
 val versionSuffix = System.getenv("IORDER_VERSION_SUFFIX").orEmpty()
-require(Regex("""\d+\.\d+\.\d+""").matches(baseVersion)) { "VERSION must be X.Y.Z" }
-require(Regex("""(-rc\.\d+)?""").matches(versionSuffix)) { "IORDER_VERSION_SUFFIX must be empty or -rc.N" }
+val number = "(0|[1-9][0-9]*)"
+require(Regex("""^$number\.$number\.$number$""").matches(baseVersion)) { "VERSION must be X.Y.Z" }
+require(Regex("""^(-rc\.[1-9][0-9]*)?$""").matches(versionSuffix)) { "IORDER_VERSION_SUFFIX must be empty or -rc.N" }
 
 android {
     namespace = "com.cyberlap.btprint"
@@ -24,7 +25,7 @@ android {
         minSdk = 26
         targetSdk = 35
         // CI sets an increasing number; 30 is only for local debug builds.
-        versionCode = System.getenv("IORDER_VERSION_CODE")?.toInt() ?: 30
+        versionCode = System.getenv("IORDER_VERSION_CODE")?.takeIf { it.isNotBlank() }?.toInt() ?: 30
         versionName = baseVersion + versionSuffix
         // Drop the libraries' other translations so the app is only English or Portuguese.
         resourceConfigurations += listOf("en", "pt", "pt-rBR", "pt-rPT")
