@@ -23,6 +23,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+      - name: Tag rules
+        run: bash .github/scripts/test-check-tag.sh
       - name: Unit tests, lint and debug APK
         run: |
           ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
@@ -31,12 +33,59 @@ jobs:
         with:
           name: iorder-print-debug
           path: iorder-print-debug.apk
+          overwrite: true
+
+  # Runs without secrets and must pass before the signing job can start.
+  check-tag:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    outputs:
+      suffix: ${{ steps.check.outputs.suffix }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # Full history, so that "is this commit on main" can be answered.
+          fetch-depth: 0
+      - name: Check the tag, version and changelog
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          NOTES_FILE: release-notes.md
+        run: bash .github/scripts/check-tag.sh
+      - name: Check that no GitHub release already exists for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          status=$(curl -sS --connect-timeout 15 --max-time 30 -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG") || {
+              echo "::error::Failed to check whether GitHub release $TAG already exists (network error)"
+              exit 1
+            }
+          case "$status" in
+            404) echo "OK: no GitHub release exists yet for $TAG" ;;
+            200) echo "::error::GitHub release $TAG already exists; create a new tag instead"; exit 1 ;;
+            *)   echo "::error::Could not check whether GitHub release $TAG exists (HTTP $status)"; exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+          overwrite: true
 
   signed:
-    needs: test
-    # The signing secrets exist only in this protected environment (main and v* tags, reviewed).
+    needs: [test, check-tag]
+    # The signing secrets exist only in this protected environment (reviewed).
     environment: signing
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -68,6 +117,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          IORDER_VERSION_SUFFIX: ${{ needs.check-tag.outputs.suffix }}
         run: |
           set -euo pipefail
           export IORDER_KEYSTORE_FILE="$RUNNER_TEMP/iorder-print.p12"
@@ -81,29 +131,47 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/iorder-print.p12"
 
-      - name: Print signing certificate fingerprint
+      - name: Verify version and signing certificate fingerprint
         run: |
           set -euo pipefail
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/apksigner" verify --print-certs iorder-print.apk | grep -i 'SHA-256'
+          "$tools/aapt" dump badging iorder-print.apk | sed -n '1p'
+          bash .github/scripts/check-apk-signer.sh "$tools/apksigner" iorder-print.apk
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: iorder-print
           path: iorder-print.apk
           if-no-files-found: error
+          overwrite: true
 
   release:
-    needs: signed
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check-tag, signed]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: iorder-print
-      - name: Attach APK to the GitHub release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes
+          path: notes
+      - name: Verify tag still points to this commit and attach APK to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" iorder-print.apk --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          PRERELEASE: ${{ needs.check-tag.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
+          if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME moved to $tag_sha (expected $GITHUB_SHA)"
+            exit 1
+          fi
+          # A test build is never shown as the latest release.
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" iorder-print.apk --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes/release-notes.md "${flags[@]}"
