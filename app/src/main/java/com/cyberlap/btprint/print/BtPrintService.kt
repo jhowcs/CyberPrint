@@ -1,11 +1,6 @@
 package com.cyberlap.btprint.print
 
 import android.annotation.SuppressLint
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -17,10 +12,7 @@ import android.print.PrinterInfo
 import android.printservice.PrintJob
 import android.printservice.PrintService
 import android.printservice.PrinterDiscoverySession
-import android.util.Log
-import androidx.core.app.NotificationCompat
 import com.cyberlap.btprint.AppLog
-import com.cyberlap.btprint.MainActivity
 import com.cyberlap.btprint.Prefs
 import com.cyberlap.btprint.R
 import com.cyberlap.btprint.bt.BtPrinter
@@ -43,9 +35,8 @@ class BtPrintService : PrintService() {
         private val HEIGHTS_MM = intArrayOf(100, 150, 200, 300, 500)
         private const val PREFIX_58 = "CP58_"
         private const val PREFIX_80 = "CP80_"
-        private const val CHANNEL_ERRORS = "print_errors"
         /** Fixed virtual printer: always present, resolved to the chosen MAC at print time. */
-        const val VIRTUAL_ID = "cyberprint"
+        const val VIRTUAL_ID = "iorderprint"
 
         // Job threads are deliberately NOT tied to the service lifecycle: some OEMs
         // unbind and destroy the print service the moment the print dialog closes,
@@ -87,7 +78,7 @@ class BtPrintService : PrintService() {
                 addPrinters(list)
             } catch (e: Exception) {
                 AppLog.e(TAG, "printer discovery failed", e)
-                prefs.lastError = "discovery: ${e.message ?: e.javaClass.simpleName}"
+                prefs.lastError = getString(R.string.err_print_service)
             }
         }
         override fun onStopPrinterDiscovery() { AppLog.i(TAG, "discovery stop") }
@@ -121,7 +112,7 @@ class BtPrintService : PrintService() {
                 AppLog.i(TAG, "$phase: re-added ${infos.size}/${ids.size}")
             } catch (e: Exception) {
                 AppLog.e(TAG, "$phase failed", e)
-                prefs.lastError = "$phase: ${e.message ?: e.javaClass.simpleName}"
+                prefs.lastError = getString(R.string.err_print_service)
             }
         }
         override fun onStopPrinterStateTracking(printerId: PrinterId) { AppLog.i(TAG, "stop tracking ${printerId.localId}") }
@@ -130,7 +121,7 @@ class BtPrintService : PrintService() {
 
     private fun virtualPrinter(): PrinterInfo {
         val id = generatePrinterId(VIRTUAL_ID)
-        val name = prefs.printerName?.let { "CyberPrint - $it" } ?: getString(R.string.app_name)
+        val name = prefs.printerName?.let { getString(R.string.printer_label, it) } ?: getString(R.string.app_name)
         return PrinterInfo.Builder(id, name, PrinterInfo.STATUS_IDLE)
             .setDescription(prefs.printerMac?.let { "Bluetooth • $it" } ?: getString(R.string.no_printer))
             .setCapabilities(capabilities(id))
@@ -168,21 +159,21 @@ class BtPrintService : PrintService() {
         val mac = printJob.info.printerId?.localId?.let { if (it == VIRTUAL_ID) prefs.printerMac else it }
         val media = printJob.info.attributes.mediaSize
         val dots = if (media != null && media.id.startsWith(PREFIX_58)) Prefs.DOTS_58 else Prefs.DOTS_80
-        val jobLabel = printJob.info.label ?: "print job"
+        val jobLabel = printJob.info.label ?: getString(R.string.app_name)
 
         // Pull the document fd now, on the main thread, before it is recycled.
         val pfd: ParcelFileDescriptor? = printJob.document.data
         AppLog.i(TAG, "job queued id=$key label=$jobLabel printer=$mac media=${media?.id} dots=$dots pages=${printJob.document.info.pageCount} fd=${pfd != null}")
         if (mac == null) {
-            AppLog.e(TAG, "job $key: no printer selected in CyberPrint")
+            AppLog.e(TAG, "job $key: no printer selected")
             Prefs(this).lastError = getString(R.string.no_printer)
-            notifyFailure(applicationContext, jobLabel, getString(R.string.no_printer))
+            PrintFailure.notify(applicationContext, jobLabel, getString(R.string.no_printer))
             printJob.fail(getString(R.string.no_printer))
             return
         }
         if (pfd == null) {
             AppLog.e(TAG, "job $key has no data")
-            printJob.fail("No document data")
+            printJob.fail(getString(R.string.nothing_to_print))
             return
         }
 
@@ -201,45 +192,25 @@ class BtPrintService : PrintService() {
                 val chunks = pipeline.buildJob(pages)
                 pages.forEach { it.recycle() }
                 pipeline.send(chunks, mac)
+                Prefs(appCtx).lastError = null
                 AppLog.i(TAG, "job $key complete")
                 main.post { runCatching { if (!printJob.isCancelled) printJob.complete() } }
             } catch (e: InterruptedException) {
                 AppLog.i(TAG, "job $key cancelled")
             } catch (e: Exception) {
                 AppLog.e(TAG, "job $key failed", e)
-                val msg = e.message ?: e.javaClass.simpleName
-                Prefs(appCtx).lastError = msg
-                notifyFailure(appCtx, jobLabel, msg)
+                val msg = PrintFailure.report(appCtx, jobLabel, e)
                 main.post { runCatching { if (!printJob.isCancelled) printJob.fail(msg) } }
             } finally {
                 running.remove(key)
                 tmp?.delete()
             }
         }
-        JobRunnerService.enqueue(appCtx, work)
-    }
-
-    private fun notifyFailure(ctx: Context, jobLabel: CharSequence, msg: String) {
-        try {
-            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ERRORS, ctx.getString(R.string.notif_channel_errors), NotificationManager.IMPORTANCE_HIGH)
-            )
-            val open = PendingIntent.getActivity(
-                ctx, 0, Intent(ctx, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val n = NotificationCompat.Builder(ctx, CHANNEL_ERRORS)
-                .setSmallIcon(android.R.drawable.stat_notify_error)
-                .setContentTitle(ctx.getString(R.string.notif_fail_title))
-                .setContentText("$jobLabel: $msg")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("$jobLabel: $msg"))
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build()
-            nm.notify(msg.hashCode(), n)
-        } catch (e: Exception) {
-            Log.w(TAG, "cannot post notification", e)
+        if (!JobRunnerService.enqueue(appCtx, work)) {
+            runCatching { pfd.close() }
+            val msg = getString(R.string.err_queue_full)
+            PrintFailure.notify(appCtx, jobLabel, msg)
+            printJob.fail(msg)
         }
     }
 }

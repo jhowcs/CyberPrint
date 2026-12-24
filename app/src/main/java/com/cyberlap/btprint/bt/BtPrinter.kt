@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.cyberlap.btprint.AppLog
+import com.cyberlap.btprint.R
+import com.cyberlap.btprint.print.PrintException
 import java.io.IOException
 import java.util.UUID
 
@@ -60,7 +62,7 @@ class BtPrinter(private val ctx: Context) {
                 } catch (_: Exception) {}
                 if (alive) AppLog.i("BT", "printer closed the link")
                 alive = false
-            }, "cyberprint-bt-reader").apply { isDaemon = true; start() }
+            }, "iorderprint-bt-reader").apply { isDaemon = true; start() }
         }
 
         private fun closeHeld(why: String) {
@@ -84,22 +86,26 @@ class BtPrinter(private val ctx: Context) {
     @SuppressLint("MissingPermission")
     @Throws(IOException::class)
     fun print(mac: String, chunks: List<ByteArray>, interChunkDelayMs: Long = 0, pace: Boolean = false, keepOpen: Boolean = true) {
-        if (!hasPermission(ctx)) throw IOException("Bluetooth permission not granted")
-        val adapter = adapter(ctx) ?: throw IOException("Bluetooth not available")
-        if (!adapter.isEnabled) throw IOException("Bluetooth is off")
+        if (!hasPermission(ctx)) throw PrintException(R.string.need_permission)
+        val adapter = adapter(ctx) ?: throw PrintException(R.string.err_no_bluetooth)
+        if (!adapter.isEnabled) throw PrintException(R.string.err_bluetooth_off)
         try { adapter.cancelDiscovery() } catch (_: Exception) {}
 
         synchronized(lock) {
             main.removeCallbacks(idleCloser)
+            val previous = held
             var h = acquire(adapter, mac)
             try {
-                send(h.socket, chunks, interChunkDelayMs, pace)
+                h = SendRetry.send(
+                    link = h,
+                    reused = h === previous,
+                    reconnect = { closeHeld("stale"); acquire(adapter, mac) },
+                    write = { l, written -> send(l.socket, chunks, interChunkDelayMs, pace, written) },
+                    onFailure = { AppLog.e("BT", "write failed (${it.message})") },
+                )
             } catch (e: IOException) {
-                // Stale cached link (printer rebooted, went out of range...): reconnect once and resend.
-                AppLog.e("BT", "write failed on ${if (h === held) "cached" else "fresh"} link (${e.message}); reconnecting")
                 closeHeld("write error")
-                h = acquire(adapter, mac)
-                send(h.socket, chunks, interChunkDelayMs, pace)
+                throw e
             }
             if (keepOpen) {
                 Thread.sleep(300)
@@ -136,16 +142,20 @@ class BtPrinter(private val ctx: Context) {
     }
 
     @Throws(IOException::class)
-    private fun send(socket: BluetoothSocket, chunks: List<ByteArray>, interChunkDelayMs: Long, pace: Boolean) {
+    private fun send(socket: BluetoothSocket, chunks: List<ByteArray>, interChunkDelayMs: Long, pace: Boolean, written: (Int) -> Unit) {
         val out = socket.outputStream
         val totalBytes = chunks.sumOf { it.size }
         val paceBytesPerMs = if (interChunkDelayMs > 0) 4 else 10
         val t0 = System.currentTimeMillis()
+        var first = true
         for (c in chunks) {
             var off = 0
             while (off < c.size) {
-                val n = minOf(WRITE_CHUNK, c.size - off)
+                // The very first write is one byte: if even that fails, nothing reached the printer.
+                val n = if (first) 1 else minOf(WRITE_CHUNK, c.size - off)
                 out.write(c, off, n)
+                first = false
+                written(n)
                 off += n
                 if (interChunkDelayMs > 0) Thread.sleep(interChunkDelayMs)
             }

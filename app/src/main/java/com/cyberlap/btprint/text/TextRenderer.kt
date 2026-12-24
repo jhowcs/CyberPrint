@@ -6,24 +6,21 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
-import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 
-/**
- * Renders plain text (Arabic / RTL / mixed) to a bitmap using Android's own text
- * shaping, so ligatures, harakat and bidi are always correct regardless of printer firmware.
- */
+/** Renders receipt text to a bitmap with Android fonts, so accents print on any firmware. */
 object TextRenderer {
-    fun render(text: String, dots: Int, textSizePx: Float = 26f, bold: Boolean = false, padding: Int = 8): Bitmap {
+    /** [cols] monospace characters fill the paper width. */
+    fun render(text: String, dots: Int, cols: Int, padding: Int = 8): Bitmap {
         val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
-            textSize = textSizePx
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            typeface = Typeface.MONOSPACE
+            textSize = 100f
         }
         val width = dots - padding * 2
+        paint.textSize = 100f * width / (paint.measureText("0") * cols) * 0.99f
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
             .setIncludePad(true)
             .setLineSpacing(2f, 1.05f)
             .build()

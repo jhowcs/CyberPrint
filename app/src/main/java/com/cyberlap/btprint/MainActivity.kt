@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -14,7 +15,9 @@ import androidx.lifecycle.lifecycleScope
 import com.cyberlap.btprint.bt.BtPrinter
 import com.cyberlap.btprint.databinding.ActivityMainBinding
 import com.cyberlap.btprint.print.JobRunnerService
+import com.cyberlap.btprint.print.PrintFailure
 import com.cyberlap.btprint.print.PrintPipeline
+import com.cyberlap.btprint.text.TestReceipt
 import com.cyberlap.btprint.text.TextRenderer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,9 +30,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
     private lateinit var prefs: Prefs
+    private var batteryAfterPermission = false
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        if (res.values.any { !it }) Toast.makeText(this, R.string.need_permission, Toast.LENGTH_LONG).show()
+        // Only Bluetooth is required; refusing notifications is not an error here.
+        if (!BtPrinter.hasPermission(this)) Toast.makeText(this, R.string.need_permission, Toast.LENGTH_LONG).show()
+        else if (batteryAfterPermission && prefs.alwaysReady) requestBatteryExemption()
+        batteryAfterPermission = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,7 +50,6 @@ class MainActivity : AppCompatActivity() {
         bindSettings()
         val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
         AppLog.i("Main", "batteryOptIgnored=${pm.isIgnoringBatteryOptimizations(packageName)} alwaysReady=${prefs.alwaysReady} device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE}")
-        if (prefs.alwaysReady) JobRunnerService.startReady(this)
 
         b.btnChoose.setOnClickListener { choosePrinter() }
         b.btnPair.setOnClickListener { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
@@ -58,12 +64,11 @@ class MainActivity : AppCompatActivity() {
             if (!opened) Toast.makeText(this, R.string.autostart_fallback, Toast.LENGTH_LONG).show()
             requestBatteryExemption()
         }
-        b.btnRawTest.setOnClickListener { runPrint { PrintPipeline(this).printRawTest() } }
-        b.btnTest.setOnClickListener { printBitmapsAsync { listOf(TextRenderer.render(testReceipt(), prefs.dots)) } }
-        b.btnPrintText.setOnClickListener {
-            val t = b.quickText.text?.toString().orEmpty()
-            if (t.isBlank()) { Toast.makeText(this, R.string.nothing_to_print, Toast.LENGTH_SHORT).show(); return@setOnClickListener }
-            printBitmapsAsync { listOf(TextRenderer.render(t, prefs.dots)) }
+        b.btnTest.setOnClickListener { printTestReceipt() }
+        b.btnAdvanced.setOnClickListener {
+            val show = b.advanced.visibility != View.VISIBLE
+            b.advanced.visibility = if (show) View.VISIBLE else View.GONE
+            b.btnAdvanced.setText(if (show) R.string.advanced_hide else R.string.advanced_show)
         }
     }
 
@@ -97,9 +102,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        prefs.lastError?.let {
-            b.status.text = getString(R.string.status_error, it)
+        refreshStatus()
+        // Also runs right after the permission dialog closes.
+        if (prefs.alwaysReady && BtPrinter.hasPermission(this)) JobRunnerService.startReady(this)
+    }
+
+    private fun refreshStatus() {
+        val error = prefs.lastError
+        if (error != null) {
+            b.status.text = getString(R.string.status_error, error)
             prefs.lastError = null
+        } else {
+            b.status.setText(if (prefs.printerMac == null) R.string.status_setup else R.string.status_idle)
         }
     }
 
@@ -130,7 +144,11 @@ class MainActivity : AppCompatActivity() {
         b.swReady.isChecked = prefs.alwaysReady
         b.swReady.setOnCheckedChangeListener { _, c ->
             prefs.alwaysReady = c
-            if (c) { JobRunnerService.startReady(this); requestBatteryExemption() } else JobRunnerService.stopReady(this)
+            when {
+                !c -> JobRunnerService.stopReady(this)
+                !BtPrinter.hasPermission(this) -> { batteryAfterPermission = true; ensurePermission() }
+                else -> { JobRunnerService.startReady(this); requestBatteryExemption() }
+            }
         }
         b.swKeep.isChecked = prefs.keepConnection
         b.swKeep.setOnCheckedChangeListener { _, c -> prefs.keepConnection = c; if (!c) BtPrinter.disconnect() }
@@ -166,51 +184,55 @@ class MainActivity : AppCompatActivity() {
                 prefs.printerName = devices[i].name
                 BtPrinter.disconnect()
                 refreshPrinterLabel()
+                refreshStatus()
             }
             .show()
     }
 
-    private fun printBitmapsAsync(make: () -> List<android.graphics.Bitmap>) = runPrint {
-        val bmps = make()
-        PrintPipeline(this).printBitmaps(bmps, prefs.dots)
-        bmps.forEach { it.recycle() }
-    }
-
-    private fun runPrint(block: () -> Unit) {
+    private fun printTestReceipt() {
         if (prefs.printerMac == null) { choosePrinter(); return }
         setBusy(true)
         lifecycleScope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching(block) }
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = TextRenderer.render(testReceipt(), prefs.dots, TestReceipt.columns(prefs.paperMm))
+                    PrintPipeline(this@MainActivity).printBitmaps(listOf(bmp), prefs.dots)
+                    bmp.recycle()
+                }
+            }
             setBusy(false)
-            r.onSuccess { b.status.setText(R.string.status_done); AppLog.i("Main", "local print done") }
-                .onFailure { b.status.text = getString(R.string.status_error, it.message); AppLog.e("Main", "local print failed", it) }
+            r.onSuccess { b.status.setText(R.string.status_done); AppLog.i("Main", "test print done") }
+                .onFailure {
+                    b.status.text = getString(R.string.status_error, PrintFailure.message(this@MainActivity, it))
+                    AppLog.e("Main", "test print failed", it)
+                }
         }
     }
 
     private fun setBusy(busy: Boolean) {
         b.btnTest.isEnabled = !busy
-        b.btnPrintText.isEnabled = !busy
-        b.btnRawTest.isEnabled = !busy
         if (busy) b.status.setText(R.string.status_printing)
     }
 
     private fun testReceipt(): String {
-        val now = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
-        return buildString {
-            appendLine("        CyberPrint — طباعة تجريبية")
-            appendLine("------------------------------------")
-            appendLine("التاريخ: $now")
-            appendLine("الورق: ${prefs.paperMm}mm  (${prefs.dots} نقطة)")
-            appendLine("------------------------------------")
-            appendLine("الصنف                 الكمية   السعر")
-            appendLine("مياه معدنية 1.5 لتر     2      1.50")
-            appendLine("عصير برتقال             1      2.25")
-            appendLine("بسكويت شوكولاتة         3      0.75")
-            appendLine("------------------------------------")
-            appendLine("الإجمالي:                       6.00")
-            appendLine("------------------------------------")
-            appendLine("شكرًا لتعاملكم معنا — Thank you!")
-            appendLine("ABC abc 0123456789 ١٢٣٤٥٦٧٨٩٠")
-        }
+        val cols = TestReceipt.columns(prefs.paperMm)
+        val now = SimpleDateFormat(getString(R.string.receipt_date_pattern), Locale.US).format(Date())
+        fun row(name: Int, price: Int) = TestReceipt.row(getString(name), getString(price), cols)
+        return listOf(
+            TestReceipt.center(getString(R.string.receipt_brand), cols),
+            TestReceipt.center(getString(R.string.receipt_title), cols),
+            TestReceipt.rule(cols),
+            now,
+            getString(R.string.receipt_paper, prefs.paperMm),
+            TestReceipt.rule(cols),
+            row(R.string.receipt_item_1, R.string.receipt_price_1),
+            row(R.string.receipt_item_2, R.string.receipt_price_2),
+            row(R.string.receipt_item_3, R.string.receipt_price_3),
+            TestReceipt.rule(cols),
+            row(R.string.receipt_total, R.string.receipt_total_price),
+            TestReceipt.rule(cols),
+            getString(R.string.receipt_accents),
+            TestReceipt.center(getString(R.string.receipt_thanks), cols),
+        ).joinToString("\n")
     }
 }
