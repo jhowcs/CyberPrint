@@ -95,6 +95,12 @@ class BtPrinter(private val ctx: Context) {
             main.postDelayed(task, IDLE_CLOSE_MS)
         }
 
+        private fun drainCloseAsync(gen: Long, why: String) {
+            closeExecutor.execute {
+                pool.closeIdle(gen, why) { cancelPendingIdle() }
+            }
+        }
+
         /**
          * Asynchronously drops the cached connection off the main thread when [shouldClose]
          * returns true for the held printer's MAC under the lock. Never blocks the caller.
@@ -127,34 +133,18 @@ class BtPrinter(private val ctx: Context) {
         val totalBytes = chunks.sumOf { it.size }
         val slowMode = interChunkDelayMs > 0
 
-        pool.withLock {
-            cancelPendingIdle()
-            pool.disarmIdle()
-            val (initial, reused) = pool.acquire(mac) { connectHeld(adapter, mac) }
-            var h = initial
-            try {
-                h = SendRetry.send(
-                    link = h,
-                    reused = reused,
-                    reconnect = {
-                        pool.closeHeld("stale", drain = false)
-                        pool.acquire(mac) { connectHeld(adapter, mac) }.first
-                    },
-                    write = { l, written -> send(l.link.socket, chunks, interChunkDelayMs, pace, written) },
-                    onFailure = { AppLog.e("BT", "write failed (${it.message})") },
-                )
-            } catch (e: IOException) {
-                pool.closeHeld("write error", drain = false)
-                throw e
-            }
-            pool.recordWrite(h, totalBytes, slowMode)
-            if (keepOpen) {
-                Thread.sleep(300)
-                scheduleIdle(pool.armIdle())
-            } else {
-                pool.closeHeld("job done", drain = true)
-            }
-        }
+        pool.runJob(
+            mac = mac,
+            totalBytes = totalBytes,
+            slowMode = slowMode,
+            keepOpen = keepOpen,
+            connect = { connectHeld(adapter, mac) },
+            write = { link, written -> send(link.socket, chunks, interChunkDelayMs, pace, written) },
+            onWriteFailure = { AppLog.e("BT", "write failed (${it.message})") },
+            cancelPendingIdle = { cancelPendingIdle() },
+            scheduleIdle = { gen -> scheduleIdle(gen) },
+            scheduleDrainClose = { gen -> drainCloseAsync(gen, "cancelled") },
+        )
     }
 
     @SuppressLint("MissingPermission")

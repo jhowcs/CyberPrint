@@ -1,10 +1,15 @@
 package com.cyberlap.btprint.bt
 
+import com.cyberlap.btprint.print.PrintException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.IOException
 
 class ConnectionDrainTest {
 
@@ -42,9 +47,16 @@ class ConnectionDrainTest {
         val sleeps = mutableListOf<Long>()
         val closed = mutableListOf<String>()
         val sockets = mutableListOf<FakeSocket>()
+        val idleScheduled = mutableListOf<Long>()
+        val drainCloseScheduled = mutableListOf<Long>()
+        var sleepHook: ((Long) -> Unit)? = null
         val pool = LinkPool<FakeSocket>(
             clock = { now },
-            sleep = { ms -> sleeps += ms; now += ms },
+            sleep = { ms ->
+                sleepHook?.invoke(ms)
+                sleeps += ms
+                now += ms
+            },
             isHealthy = { it.healthy && !it.closed },
             closeLink = { it.closed = true; closed += it.mac },
         )
@@ -58,6 +70,30 @@ class ConnectionDrainTest {
                 pool.armIdle()
                 entry.link
             }
+        }
+
+        fun runJob(
+            mac: String,
+            bytes: Int,
+            slowMode: Boolean = false,
+            keepOpen: Boolean = true,
+            write: (FakeSocket, (Int) -> Unit) -> Unit = { _, written -> written(bytes) },
+        ): FakeSocket {
+            var used: FakeSocket? = null
+            pool.runJob(
+                mac = mac,
+                totalBytes = bytes,
+                slowMode = slowMode,
+                keepOpen = keepOpen,
+                connect = { FakeSocket(mac).also { sockets += it } },
+                write = { sock, written ->
+                    used = sock
+                    write(sock, written)
+                },
+                scheduleIdle = { idleScheduled += it },
+                scheduleDrainClose = { drainCloseScheduled += it },
+            )
+            return used!!
         }
     }
 
@@ -156,5 +192,220 @@ class ConnectionDrainTest {
         assertTrue(sockA.closed)
         assertNull(h.pool.heldMacForTest())
         assertEquals(listOf(400L), h.sleeps)
+    }
+
+    // ---- Finding 1: drain deadline accumulation and caps ----
+
+    @Test fun longThenShortJobExtendsDrainAndCapsAtModeLimit() {
+        val h = Harness()
+        // Job 1: 200,000 bytes normal mode => 5,600 ms window; drainUntil = 6,600; +300 ms pause => t = 1,300.
+        h.printKeepOpen("AA:01", bytes = 200_000)
+        h.now += 20L // t = 1,320
+        // Job 2: 1,000 bytes normal mode => 625 ms window; extended from 6,600 => 7,225; +300 ms pause => t = 1,620.
+        h.printKeepOpen("AA:01", bytes = 1_000)
+
+        // Switch to B at t = 1,620 => remaining drain = 7,225 - 1,620 = 5,605 ms (>= Job 1's 4,980 ms left, <= 15,000 ms).
+        h.printKeepOpen("BB:02", bytes = 1_000)
+        assertEquals(listOf(5_605L), h.sleeps)
+
+        // Two max-size normal-mode jobs back-to-back must stay capped at now + 15,000 ms.
+        h.sleeps.clear()
+        h.printKeepOpen("BB:02", bytes = 1_000_000)
+        h.printKeepOpen("BB:02", bytes = 1_000_000)
+        h.printKeepOpen("CC:03", bytes = 1_000)
+        assertEquals(listOf(14_700L), h.sleeps)
+    }
+
+    @Test fun slowThenNormalModeNeverShortensExistingDrainDeadline() {
+        val h = Harness()
+        // Job 1 (slow): 200,000 bytes => 21,500 ms window; drainUntil = 22,500; +300 ms pause => t = 1,300.
+        h.printKeepOpen("AA:01", bytes = 200_000, slowMode = true)
+        h.now += 20L // t = 1,320
+        // Slow mode switched off between jobs. Job 2 (normal): 1,000 bytes; normal cap (1,320 + 15,000 = 16,320)
+        // must not pull the existing 22,500 deadline earlier. +300 ms pause => t = 1,620.
+        h.printKeepOpen("AA:01", bytes = 1_000, slowMode = false)
+
+        // Switch to B at t = 1,620 => remaining drain = 22,500 - 1,620 = 20,880 ms.
+        h.printKeepOpen("BB:02", bytes = 1_000, slowMode = false)
+        assertEquals(listOf(20_880L), h.sleeps)
+    }
+
+    // ---- Finding 2: cancel and non-IOException cleanup ----
+
+    @Test fun cancelDuringAcquireDrainLeavesDrainingReceiptIntactAndSchedulesClose() {
+        val h = Harness()
+        val sockA = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        h.sleeps.clear()
+        h.idleScheduled.clear()
+        h.drainCloseScheduled.clear()
+
+        // Cancel Job B while it waits for Printer A's remaining 400 ms drain.
+        h.sleepHook = { throw InterruptedException("cancelled during drain") }
+        try {
+            h.runJob("BB:02", bytes = 4_000, keepOpen = true)
+            fail("expected InterruptedException")
+        } catch (_: InterruptedException) {
+            // expected
+        }
+        h.sleepHook = null
+
+        assertFalse("draining printer A must not be cut off", sockA.closed)
+        assertEquals("AA:01", h.pool.heldMacForTest())
+        assertEquals(1, h.idleScheduled.size)
+        assertEquals(h.idleScheduled, h.drainCloseScheduled)
+
+        // Scheduled off-thread drain close finishes A's 400 ms drain and frees it.
+        h.pool.closeIdle(h.drainCloseScheduled.single(), why = "cancelled")
+        assertTrue(sockA.closed)
+        assertNull(h.pool.heldMacForTest())
+        assertEquals(listOf(400L), h.sleeps)
+    }
+
+    @Test fun cancelMidWriteClosesSocketImmediatelyAndNextJobUsesFreshLink() {
+        val h = Harness()
+        val sock1 = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        h.sleeps.clear()
+        h.idleScheduled.clear()
+        h.drainCloseScheduled.clear()
+
+        var writeAttempts = 0
+        try {
+            h.runJob("AA:01", bytes = 4_000, keepOpen = true) { _, written ->
+                writeAttempts++
+                written(128)
+                throw InterruptedException("cancelled mid-write")
+            }
+            fail("expected InterruptedException")
+        } catch (_: InterruptedException) {
+            // expected
+        }
+
+        assertEquals("must not retry on cancel", 1, writeAttempts)
+        assertTrue("half-written socket must close immediately", sock1.closed)
+        assertNull(h.pool.heldMacForTest())
+        assertTrue("must not drain a broken socket", h.sleeps.isEmpty())
+        assertTrue(h.idleScheduled.isEmpty())
+        assertTrue(h.drainCloseScheduled.isEmpty())
+
+        // Next job on the same printer must connect a brand-new link.
+        val sock2 = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        assertNotSame(sock1, sock2)
+        assertFalse(sock2.closed)
+    }
+
+    @Test fun securityExceptionMidWriteClosesSocketEvenWhenThreadInterrupted() {
+        val h = Harness()
+        val sock1 = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        h.sleeps.clear()
+        h.idleScheduled.clear()
+        h.drainCloseScheduled.clear()
+
+        var writeAttempts = 0
+        try {
+            h.runJob("AA:01", bytes = 4_000, keepOpen = true) { _, written ->
+                writeAttempts++
+                written(64)
+                Thread.currentThread().interrupt()
+                throw SecurityException("BLUETOOTH_CONNECT revoked")
+            }
+            fail("expected SecurityException")
+        } catch (e: SecurityException) {
+            assertEquals("BLUETOOTH_CONNECT revoked", e.message)
+        } finally {
+            Thread.interrupted() // clear interrupt flag for test runner
+        }
+
+        assertEquals("must not retry on SecurityException", 1, writeAttempts)
+        assertTrue("socket must close immediately even if thread is interrupted", sock1.closed)
+        assertNull(h.pool.heldMacForTest())
+        assertTrue(h.sleeps.isEmpty())
+
+        val sock2 = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        assertNotSame(sock1, sock2)
+    }
+
+    @Test fun cancelDuringKeepOpenPauseArmsIdleWithoutCuttingReceipt() {
+        val h = Harness()
+        // Throw on the 300 ms post-write pause.
+        h.sleepHook = { ms -> if (ms == 300L) throw InterruptedException("cancelled in pause") }
+        try {
+            h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+            fail("expected InterruptedException")
+        } catch (_: InterruptedException) {
+            // expected
+        }
+        h.sleepHook = null
+
+        val sock = h.sockets.single()
+        assertFalse("draining receipt must not be cut off", sock.closed)
+        assertEquals("AA:01", h.pool.heldMacForTest())
+        assertEquals(1, h.idleScheduled.size)
+        assertTrue("keepOpen on same printer relies on idle timer", h.drainCloseScheduled.isEmpty())
+
+        h.pool.closeIdle(h.idleScheduled.single())
+        assertTrue(sock.closed)
+        assertEquals(listOf(700L), h.sleeps)
+    }
+
+    @Test fun cancelDuringKeepOpenOffDrainLeavesReceiptAndSchedulesClose() {
+        val h = Harness()
+        // keepOpen = false drains 700 ms immediately after write; cancel during that sleep.
+        h.sleepHook = { throw InterruptedException("cancelled in keepOpen-off drain") }
+        try {
+            h.runJob("AA:01", bytes = 4_000, keepOpen = false)
+            fail("expected InterruptedException")
+        } catch (_: InterruptedException) {
+            // expected
+        }
+        h.sleepHook = null
+
+        val sock = h.sockets.single()
+        assertFalse("draining receipt must not be cut off", sock.closed)
+        assertEquals("AA:01", h.pool.heldMacForTest())
+        assertEquals(1, h.idleScheduled.size)
+        assertEquals(h.idleScheduled, h.drainCloseScheduled)
+
+        // Scheduled off-thread drain close finishes the 700 ms drain and closes the link.
+        h.pool.closeIdle(h.drainCloseScheduled.single(), why = "cancelled")
+        assertTrue(sock.closed)
+        assertNull(h.pool.heldMacForTest())
+        assertEquals(listOf(700L), h.sleeps)
+    }
+
+    @Test fun oneRetryRulePreservedOnReusedLink() {
+        val h = Harness()
+        val sock1 = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+
+        // Failure with 0 bytes accepted retries once on a fresh link.
+        var attempts = 0
+        val sock2 = h.runJob("AA:01", bytes = 4_000, keepOpen = true) { _, written ->
+            attempts++
+            if (attempts == 1) throw IOException("stale socket")
+            written(4_000)
+        }
+        assertEquals(2, attempts)
+        assertTrue(sock1.closed)
+        assertNotSame(sock1, sock2)
+
+        // Failure after 1 byte accepted never retries and closes the socket.
+        var attempts2 = 0
+        try {
+            h.runJob("AA:01", bytes = 4_000, keepOpen = true) { _, written ->
+                attempts2++
+                written(1)
+                throw IOException("dropped mid-job")
+            }
+            fail("expected PrintException")
+        } catch (_: PrintException) {
+            // expected
+        }
+        assertEquals("must never print twice after any byte was accepted", 1, attempts2)
+        assertTrue(sock2.closed)
+        assertNull(h.pool.heldMacForTest())
+
+        // A subsequent job reuses nothing and connects a fresh socket.
+        val sock3 = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        assertNotSame(sock2, sock3)
+        assertSame(sock3, h.runJob("AA:01", bytes = 4_000, keepOpen = true))
     }
 }

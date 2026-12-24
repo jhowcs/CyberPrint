@@ -1,5 +1,7 @@
 package com.cyberlap.btprint.bt
 
+import java.io.IOException
+
 /**
  * Pure drain timing rules for Bluetooth RFCOMM links.
  *
@@ -9,10 +11,15 @@ package com.cyberlap.btprint.bt
  * flushing the end of the receipt.
  */
 internal object ConnectionDrain {
+    const val NORMAL_CAP_MS = 15_000L
+    const val SLOW_CAP_MS = 45_000L
+
+    fun maxDrainMs(slowMode: Boolean): Long = if (slowMode) SLOW_CAP_MS else NORMAL_CAP_MS
+
     fun drainWindowMs(totalBytes: Int, slowMode: Boolean): Long {
         val bytes = totalBytes.coerceAtLeast(0).toLong()
-        return if (slowMode) (1_500L + bytes / 10L).coerceAtMost(45_000L)
-        else (600L + bytes / 40L).coerceAtMost(15_000L)
+        return if (slowMode) (1_500L + bytes / 10L).coerceAtMost(SLOW_CAP_MS)
+        else (600L + bytes / 40L).coerceAtMost(NORMAL_CAP_MS)
     }
 
     fun remainingDrainMs(drainUntilMs: Long, nowMs: Long, alive: Boolean): Long {
@@ -25,8 +32,8 @@ internal object ConnectionDrain {
  * Manages the single cached Bluetooth connection under one lock, with remaining-drain
  * waits before deliberate closes and generation-guarded idle cleanup.
  *
- * Generic over the underlying link [S] so printer-switch ordering (A -> B, A -> B -> A)
- * and drain timing can be unit-tested with fakes.
+ * Generic over the underlying link [S] so printer-switch ordering (A -> B, A -> B -> A),
+ * drain timing, and failure/cancel cleanup can be unit-tested with fakes.
  */
 internal class LinkPool<S>(
     private val clock: () -> Long,
@@ -45,6 +52,68 @@ internal class LinkPool<S>(
 
     fun <T> withLock(block: () -> T): T = synchronized(lock) { block() }
 
+    /**
+     * Runs a full print job under [lock]: acquires or reuses a link for [mac],
+     * writes via [SendRetry.send], extends the drain deadline, and either keeps
+     * the link open with an idle timer or drains and closes it.
+     *
+     * Any failure or cancel during the write closes the socket immediately so a
+     * half-written link is never reused. A cancel during an acquire drain wait,
+     * the post-write pause, or the keep-open-off close leaves the draining
+     * receipt intact and always schedules a close.
+     */
+    fun runJob(
+        mac: String,
+        totalBytes: Int,
+        slowMode: Boolean,
+        keepOpen: Boolean,
+        connect: () -> S,
+        write: (S, (Int) -> Unit) -> Unit,
+        onWriteFailure: (IOException) -> Unit = {},
+        cancelPendingIdle: () -> Unit = {},
+        scheduleIdle: (Long) -> Unit = {},
+        scheduleDrainClose: (Long) -> Unit = {},
+    ) = synchronized(lock) {
+        cancelPendingIdle()
+        disarmIdle()
+        var idleArmed = false
+        try {
+            val (initial, reused) = acquire(mac, connect)
+            val entry = try {
+                SendRetry.send(
+                    link = initial,
+                    reused = reused,
+                    reconnect = {
+                        closeHeld("stale", drain = false)
+                        acquire(mac, connect).first
+                    },
+                    write = { l, written -> write(l.link, written) },
+                    onFailure = onWriteFailure,
+                )
+            } catch (t: Throwable) {
+                closeHeld("write error", drain = false)
+                throw t
+            }
+            recordWrite(entry, totalBytes, slowMode)
+            if (keepOpen) {
+                sleep(300L)
+                scheduleIdle(armIdle())
+                idleArmed = true
+            } else {
+                closeHeld("job done", drain = true)
+            }
+        } finally {
+            val stillHeld = held
+            if (stillHeld != null && !idleArmed) {
+                val gen = armIdle()
+                scheduleIdle(gen)
+                if (!keepOpen || stillHeld.mac != mac) {
+                    scheduleDrainClose(gen)
+                }
+            }
+        }
+    }
+
     /** Must be called under [withLock]. Returns a healthy link for [mac] and whether it was reused. */
     fun acquire(mac: String, connect: () -> S): Pair<Entry<S>, Boolean> {
         held?.let { h ->
@@ -60,9 +129,17 @@ internal class LinkPool<S>(
         return entry to false
     }
 
-    /** Must be called under [withLock] right after bytes are flushed to [entry]. */
+    /**
+     * Must be called under [withLock] right after bytes are flushed to [entry].
+     * Extends from the later of now and the existing deadline, caps at now + the
+     * mode cap, and never moves an existing deadline earlier.
+     */
     fun recordWrite(entry: Entry<S>, totalBytes: Int, slowMode: Boolean) {
-        entry.drainUntilMs = clock() + ConnectionDrain.drainWindowMs(totalBytes, slowMode)
+        val now = clock()
+        val window = ConnectionDrain.drainWindowMs(totalBytes, slowMode)
+        val cap = ConnectionDrain.maxDrainMs(slowMode)
+        val extended = (maxOf(now, entry.drainUntilMs) + window).coerceAtMost(now + cap)
+        entry.drainUntilMs = maxOf(entry.drainUntilMs, extended)
     }
 
     /** Must be called under [withLock]. */
@@ -97,9 +174,10 @@ internal class LinkPool<S>(
     }
 
     /** Closes the cached link only if no newer job or disconnect has run since [expectedGen]. */
-    fun closeIdle(expectedGen: Long) = synchronized(lock) {
+    fun closeIdle(expectedGen: Long, why: String = "idle", onClose: () -> Unit = {}) = synchronized(lock) {
         if (idleGen != expectedGen) return@synchronized
-        closeHeld("idle", drain = true)
+        onClose()
+        closeHeld(why, drain = true)
     }
 
     internal fun heldMacForTest(): String? = synchronized(lock) { held?.mac }
