@@ -9,8 +9,8 @@ import android.provider.Settings
 import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.cyberlap.btprint.bt.BtPrinter
 import com.cyberlap.btprint.databinding.ActivityMainBinding
@@ -52,6 +52,10 @@ class MainActivity : AppCompatActivity() {
         AppLog.i("Main", "batteryOptIgnored=${pm.isIgnoringBatteryOptimizations(packageName)} alwaysReady=${prefs.alwaysReady} device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE}")
 
         b.btnChoose.setOnClickListener { choosePrinter() }
+        supportFragmentManager.setFragmentResultListener(PrinterPickerSheet.RESULT_CHOSEN, this) { _, _ ->
+            refreshPrinterLabel()
+            b.status.setText(R.string.status_chosen)
+        }
         b.btnPair.setOnClickListener { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
         b.btnEnableService.setOnClickListener {
             try { startActivity(Intent(Settings.ACTION_PRINT_SETTINGS)) }
@@ -158,6 +162,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshPrinterLabel() {
         val mac = prefs.printerMac
+        b.btnTest.isVisible = mac != null
         if (mac == null) {
             b.printerName.setText(R.string.no_printer)
             b.printerMac.text = ""
@@ -167,26 +172,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    @SuppressLint("MissingPermission")
     private fun choosePrinter() {
         if (!BtPrinter.hasPermission(this)) { ensurePermission(); return }
-        val devices = BtPrinter.bondedDevices(this)
-        if (devices.isEmpty()) {
-            Toast.makeText(this, R.string.no_bonded, Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-            return
-        }
-        val labels = devices.map { "${it.name ?: "?"}\n${it.address}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle(R.string.choose_printer)
-            .setItems(labels) { _, i ->
-                prefs.printerMac = devices[i].address
-                prefs.printerName = devices[i].name
-                BtPrinter.disconnect()
-                refreshPrinterLabel()
-                refreshStatus()
-            }
-            .show()
+        if (supportFragmentManager.findFragmentByTag(PrinterPickerSheet.TAG) != null) return
+        PrinterPickerSheet().show(supportFragmentManager, PrinterPickerSheet.TAG)
     }
 
     private fun printTestReceipt() {

@@ -79,4 +79,15 @@
     <string name="link_blocked">Pedido de impressão recusado: ele tenta abrir a gaveta ou mudar as configurações da impressora.</string>
     <string name="err_queue_full">Há impressões demais na fila. Esta não foi aceita: tente de novo em instantes.</string>
     <string name="err_check_paper">A conexão falhou durante a impressão. Confira o papel antes de imprimir de novo.</string>
+    <string name="picker_printers">Impressoras</string>
+    <string name="picker_paired">Aparelhos pareados</string>
+    <string name="picker_new">Pareados agora</string>
+    <string name="picker_show_others">Mostrar outros aparelhos (%1$d)</string>
+    <string name="picker_hide_others">Ocultar outros aparelhos</string>
+    <string name="picker_none_likely">Nenhum aparelho pareado parece uma impressora, por isso todos aparecem. Escolha a sua ou pareie uma nova.</string>
+    <string name="picker_current">Impressora atual</string>
+    <string name="picker_unnamed">Aparelho sem nome</string>
+    <string name="state_expanded">Aberto</string>
+    <string name="state_collapsed">Fechado</string>
+    <string name="status_chosen">Impressora escolhida. Imprima um teste para conferir.</string>
 </resources>
