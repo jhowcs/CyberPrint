@@ -236,7 +236,8 @@ class PrinterPickerSheet : BottomSheetDialogFragment() {
         prefs.printerMac = device.address
         prefs.printerName = device.name
         if (PrinterPickerLogic.shouldDisconnectOnSelect(previousMac, device.address)) {
-            Thread({ BtPrinter.disconnect() }, "iorderprint-bt-disconnect").start()
+            val appCtx = ctx.applicationContext
+            BtPrinter.disconnectAsync { mac -> Prefs(appCtx).printerMac != mac }
         }
         parentFragmentManager.setFragmentResult(RESULT_CHOSEN, Bundle())
         dismissAllowingStateLoss()

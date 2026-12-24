@@ -167,7 +167,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         b.swKeep.isChecked = prefs.keepConnection
-        b.swKeep.setOnCheckedChangeListener { _, c -> prefs.keepConnection = c; if (!c) BtPrinter.disconnect() }
+        b.swKeep.setOnCheckedChangeListener { _, c ->
+            prefs.keepConnection = c
+            if (!c) {
+                val appCtx = applicationContext
+                BtPrinter.disconnectAsync { !Prefs(appCtx).keepConnection }
+            }
+        }
         b.swSingle.isChecked = prefs.singleRaster
         b.swSingle.setOnCheckedChangeListener { _, c -> prefs.singleRaster = c }
     }
