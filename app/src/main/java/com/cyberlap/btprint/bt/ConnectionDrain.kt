@@ -44,6 +44,7 @@ internal class LinkPool<S>(
 ) {
     internal class Entry<S>(val mac: String, val link: S) {
         var drainUntilMs: Long = 0L
+        var reusable: Boolean = true
     }
 
     private val lock = Any()
@@ -91,7 +92,15 @@ internal class LinkPool<S>(
                     onFailure = onWriteFailure,
                 )
             } catch (t: Throwable) {
-                closeHeld("write error", drain = false)
+                val h = held
+                val stillDraining = t !is IOException &&
+                    h != null &&
+                    ConnectionDrain.remainingDrainMs(h.drainUntilMs, clock(), isHealthy(h.link)) > 0L
+                if (stillDraining) {
+                    h!!.reusable = false
+                } else {
+                    closeHeld("write error", drain = false)
+                }
                 throw t
             }
             recordWrite(entry, totalBytes, slowMode)
@@ -107,7 +116,7 @@ internal class LinkPool<S>(
             if (stillHeld != null && !idleArmed) {
                 val gen = armIdle()
                 scheduleIdle(gen)
-                if (!keepOpen || stillHeld.mac != mac) {
+                if (!keepOpen || stillHeld.mac != mac || !stillHeld.reusable) {
                     scheduleDrainClose(gen)
                 }
             }
@@ -117,12 +126,18 @@ internal class LinkPool<S>(
     /** Must be called under [withLock]. Returns a healthy link for [mac] and whether it was reused. */
     fun acquire(mac: String, connect: () -> S): Pair<Entry<S>, Boolean> {
         held?.let { h ->
-            if (h.mac == mac && isHealthy(h.link)) {
+            if (h.mac == mac && h.reusable && isHealthy(h.link)) {
                 log("reusing open connection to $mac")
                 return h to true
             }
             val different = h.mac != mac
-            closeHeld(why = if (different) "different printer" else "dead", drain = different)
+            val drain = different || !h.reusable
+            val why = when {
+                !h.reusable -> "tainted"
+                different -> "different printer"
+                else -> "dead"
+            }
+            closeHeld(why = why, drain = drain)
         }
         val entry = Entry(mac, connect())
         held = entry
