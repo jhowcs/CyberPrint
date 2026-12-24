@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
+        b.version.text = getString(R.string.version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         pairedBefore = savedInstanceState?.getStringArray(STATE_PAIRED_BEFORE)?.toSet()
         prefs = Prefs(this)
         AppLog.init(this)
