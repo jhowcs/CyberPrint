@@ -22,10 +22,11 @@ object PrinterGuess {
 
     private val NAME_HINTS = listOf(
         "(?<!s)print", // Printer, XPrinter, InnerPrinter, but not "Sprint"
-        "impressor", "thermal", "termica", "térmica",
+        "impressor", "thermal", "t[eéÉ]rmica",
         // Short model prefixes, only as a word of their own: "POS-58" but not "Posto".
         "(?<![a-z])(pos|mtp|mpt)(?![a-z])",
-        "(?<![a-z])rpp\\d", "^pt-?\\d{3}", "^tm-[a-z]?\\d",
+        "(?<![a-z])rpp-?\\d", "^pt-?\\d{3}", "^tm-[a-z]?\\d",
+        "^xp-?[a-z]?\\d", "^spp-?r\\d", "^tsp-?\\d",
         // Receipt printer brands
         "bematech", "bixolon", "daruma", "elgin", "epson", "goojprt", "munbyn", "rongta", "tanca",
     ).map { Regex(it, RegexOption.IGNORE_CASE) }

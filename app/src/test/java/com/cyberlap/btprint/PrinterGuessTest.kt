@@ -23,15 +23,18 @@ class PrinterGuessTest {
 
     @Test fun nameHintsMatchInAnyCase() {
         listOf(
-            "BlueTooth Printer", "InnerPrinter", "XPRINTER XP-58", "Impressora Balcão", "IMPRESSORA",
-            "Thermal 58", "Térmica Cozinha", "TERMICA", "POS-80", "pos58", "BT POS", "MTP-II", "MPT-3",
-            "RPP02N", "PT-210", "TM-m30_000000", "EPSON TM", "Elgin i9", "Bematech MP", "Tanca TP-550",
+            "BlueTooth Printer", "InnerPrinter", "XPRINTER XP-58", "XP-58", "XP-80", "XP-Q80I",
+            "Impressora Balcão", "IMPRESSORA", "Thermal 58", "Térmica Cozinha", "TÉRMICA",
+            "TÉRMICA COZINHA", "TERMICA", "POS-80", "pos58", "BT POS", "MTP-II", "MPT-3",
+            "RPP02N", "RPP-02", "SPP-R200", "SPP-R310", "TSP100", "TSP-143", "PT-210",
+            "TM-m30_000000", "EPSON TM", "Elgin i9", "Bematech MP", "Tanca TP-550",
         ).forEach { assertTrue(it, likely(it)) }
     }
 
     @Test fun ordinaryNamesDoNotMatch() {
         listOf(
             "Car Audio", "Wireless Headphones", "Kitchen Speaker", "Sprint Buds", "Posto 7", "Compose",
+            "Xperia 5", "XP-Pen", "Wrapper 2", "SPP Audio", "TSP Speaker", "Thermos",
             "AirPods", "Smart TV", "Galaxy Watch", "SM-R860", "My Tempo", "Laptop", "", "   ",
         ).forEach { assertFalse(it, likely(it)) }
     }
