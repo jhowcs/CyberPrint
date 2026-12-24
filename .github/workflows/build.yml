@@ -34,6 +34,8 @@ jobs:
 
   signed:
     needs: test
+    # The signing secrets exist only in this protected environment (main and v* tags, reviewed).
+    environment: signing
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     steps:
@@ -58,7 +60,7 @@ jobs:
             exit 1
           fi
           umask 077
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/iorder-print.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/iorder-print.p12"
 
       - name: Build signed release APK
         env:

@@ -30,10 +30,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
     private lateinit var prefs: Prefs
+    private var batteryAfterPermission = false
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        if (res.values.any { !it }) Toast.makeText(this, R.string.need_permission, Toast.LENGTH_LONG).show()
-        if (prefs.alwaysReady) JobRunnerService.startReady(this)
+        // Only Bluetooth is required; refusing notifications is not an error here.
+        if (!BtPrinter.hasPermission(this)) Toast.makeText(this, R.string.need_permission, Toast.LENGTH_LONG).show()
+        else if (batteryAfterPermission && prefs.alwaysReady) requestBatteryExemption()
+        batteryAfterPermission = false
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,7 +50,6 @@ class MainActivity : AppCompatActivity() {
         bindSettings()
         val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
         AppLog.i("Main", "batteryOptIgnored=${pm.isIgnoringBatteryOptimizations(packageName)} alwaysReady=${prefs.alwaysReady} device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE}")
-        if (prefs.alwaysReady) JobRunnerService.startReady(this)
 
         b.btnChoose.setOnClickListener { choosePrinter() }
         b.btnPair.setOnClickListener { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
@@ -101,6 +103,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
+        // Also runs right after the permission dialog closes.
+        if (prefs.alwaysReady && BtPrinter.hasPermission(this)) JobRunnerService.startReady(this)
     }
 
     private fun refreshStatus() {
@@ -140,7 +144,11 @@ class MainActivity : AppCompatActivity() {
         b.swReady.isChecked = prefs.alwaysReady
         b.swReady.setOnCheckedChangeListener { _, c ->
             prefs.alwaysReady = c
-            if (c) { JobRunnerService.startReady(this); requestBatteryExemption() } else JobRunnerService.stopReady(this)
+            when {
+                !c -> JobRunnerService.stopReady(this)
+                !BtPrinter.hasPermission(this) -> { batteryAfterPermission = true; ensurePermission() }
+                else -> { JobRunnerService.startReady(this); requestBatteryExemption() }
+            }
         }
         b.swKeep.isChecked = prefs.keepConnection
         b.swKeep.setOnCheckedChangeListener { _, c -> prefs.keepConnection = c; if (!c) BtPrinter.disconnect() }

@@ -19,6 +19,7 @@ object PrintLink {
         object Empty : Result()
         object Malformed : Result()
         object TooLarge : Result()
+        object Blocked : Result()
     }
 
     fun parse(raw: String?): Result {
@@ -38,8 +39,21 @@ object PrintLink {
         return when {
             bytes.isEmpty() -> Result.Empty
             bytes.size > MAX_BYTES -> Result.TooLarge
+            isBlocked(bytes) -> Result.Blocked
             else -> Result.Ok(bytes)
         }
+    }
+
+    // Commands a web page must not send: they open the cash drawer or rewrite printer settings.
+    // A block list on purpose, so new receipt features (QR codes...) need no app update.
+    private val BLOCKED = listOf(
+        byteArrayOf(0x1B, 0x70),        // ESC p: drawer pulse
+        byteArrayOf(0x10, 0x14),        // DLE DC4: real-time drawer pulse and power off
+        byteArrayOf(0x1D, 0x28, 0x45),  // GS ( E: user setup (stored printer settings)
+    )
+
+    private fun isBlocked(bytes: ByteArray): Boolean = BLOCKED.any { command ->
+        (0..bytes.size - command.size).any { i -> command.indices.all { bytes[i + it] == command[it] } }
     }
 
     /** Decodes `%XX` only; `+` stays `+`. Returns null on a broken escape. */

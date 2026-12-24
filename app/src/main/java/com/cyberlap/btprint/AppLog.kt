@@ -19,7 +19,8 @@ object AppLog {
     @Volatile private var file: File? = null
 
     fun init(ctx: Context) {
-        if (file == null) file = File(ctx.applicationContext.filesDir, "iorder-print.log")
+        // Its own folder: the only one the FileProvider may share.
+        if (file == null) file = File(File(ctx.applicationContext.filesDir, "logs").apply { mkdirs() }, "iorder-print.log")
     }
 
     fun file(ctx: Context): File { init(ctx); return file!! }

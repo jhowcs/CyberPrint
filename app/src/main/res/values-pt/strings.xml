@@ -76,4 +76,7 @@
     <string name="receipt_total_price">R$ 41,50</string>
     <string name="receipt_accents">Acentos: ç ã é õ</string>
     <string name="receipt_thanks">Obrigado pela preferência!</string>
+    <string name="link_blocked">Pedido de impressão recusado: ele tenta abrir a gaveta ou mudar as configurações da impressora.</string>
+    <string name="err_queue_full">Há impressões demais na fila. Esta não foi aceita: tente de novo em instantes.</string>
+    <string name="err_check_paper">A conexão falhou durante a impressão. Confira o papel antes de imprimir de novo.</string>
 </resources>

@@ -6,7 +6,7 @@ Distributed as a direct download (`iorder-print.apk`), not through Google Play. 
 
 ## Printing
 
-- **One tap from the web app.** The page opens `intent:base64,<data>#Intent;scheme=iorderprint;package=br.app.iorder.print;end;`, where `<data>` is standard base64 ESC/POS, up to 256 KB. The bytes are sent to the chosen printer unchanged, so the page controls text, feed, cut and drawer. Any web page can open this link; the app never fetches anything and has no internet permission.
+- **One tap from the web app.** The page opens `intent:base64,<data>#Intent;scheme=iorderprint;package=br.app.iorder.print;end;`, where `<data>` is standard base64 ESC/POS, up to 256 KB. The bytes are sent to the chosen printer unchanged, so the page controls text, feed and cut. A link containing a cash drawer command (`ESC p`, `DLE DC4`) or a printer setup command (`GS ( E`) is refused. Any web page can open this link; the app never fetches anything and has no internet permission.
 - **Android print dialog.** Enable the iOrder Print service, then print from Chrome or another app. The paper, image, feed, cut and drawer settings apply here and to the test print.
 
 ## Setup

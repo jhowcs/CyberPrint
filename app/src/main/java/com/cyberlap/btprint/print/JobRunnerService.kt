@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
 import com.cyberlap.btprint.AppLog
 import com.cyberlap.btprint.R
 import com.cyberlap.btprint.bt.BtPrinter
-import java.util.concurrent.ConcurrentLinkedQueue
+import com.cyberlap.btprint.Prefs
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
 
 /**
  * Foreground service that executes queued print transfers. Aggressive OEM ROMs
@@ -27,7 +29,11 @@ class JobRunnerService : Service() {
     companion object {
         private const val CHANNEL = "print_progress"
         private const val NOTIF_ID = 10
-        private val queue = ConcurrentLinkedQueue<Runnable>()
+        private val jobs = JobQueue(
+            Executors.newSingleThreadExecutor { Thread(it, "iorderprint-runner") },
+            onError = { AppLog.e("Runner", "job or service start failed", it) },
+        )
+        private val foregroundWaiters = CopyOnWriteArraySet<Runnable>()
         private const val ACTION_KEEPALIVE = "keepalive"
         private const val ACTION_READY = "ready"
         private const val ACTION_STOP_READY = "stop_ready"
@@ -56,19 +62,25 @@ class JobRunnerService : Service() {
             try { ctx.startService(Intent(ctx, JobRunnerService::class.java).setAction(ACTION_STOP_READY)) } catch (_: Exception) {}
         }
 
-        fun enqueue(ctx: Context, work: Runnable) {
-            if (!BtPrinter.hasPermission(ctx)) {
-                Thread(work, "iorderprint-fallback").start()
-                return
-            }
-            queue.add(work)
-            try {
+        /**
+         * Queues a print job. Returns false when too many are already waiting; the caller
+         * must tell the user. [onForeground] runs once the service holds the foreground.
+         */
+        fun enqueue(ctx: Context, work: Runnable, onForeground: Runnable? = null): Boolean {
+            onForeground?.let { foregroundWaiters.add(it) }
+            val accepted = jobs.submit(work) {
+                // Without Bluetooth access this service type cannot start; the job reports it.
+                check(BtPrinter.hasPermission(ctx)) { "no Bluetooth permission" }
                 ContextCompat.startForegroundService(ctx, Intent(ctx, JobRunnerService::class.java))
-            } catch (e: Exception) {
-                AppLog.e("Runner", "cannot start foreground service, running inline", e)
-                Thread(work, "iorderprint-fallback").start()
             }
+            if (!accepted) {
+                AppLog.e("Runner", "queue full, job refused")
+                onForeground?.let { foregroundWaiters.remove(it) }
+            }
+            return accepted
         }
+
+        fun forgetWaiter(onForeground: Runnable) { foregroundWaiters.remove(onForeground) }
 
         /** Keep the process un-frozen while the system print dialog is open. */
         fun keepAlive(ctx: Context) {
@@ -81,39 +93,48 @@ class JobRunnerService : Service() {
         }
     }
 
-    @Volatile private var worker: Thread? = null
     @Volatile private var keepUntil = 0L
+    private var inForeground = false
+    private var lastStartId = 0
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_READY) {
-            readyMode = false
-            handler.post { stopIfIdle() }
+        lastStartId = startId
+        if (intent == null) {
+            // Restarted by the system after the process was killed. Only always-ready mode
+            // survives that, and this was not startForegroundService, so stopping is safe.
+            AppLog.init(this)
+            if (!Prefs(this).alwaysReady || !BtPrinter.hasPermission(this)) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+        }
+        when {
+            intent == null || intent.action == ACTION_READY -> {
+                readyMode = true
+                AppLog.i("Runner", "always-ready mode on (pid=${android.os.Process.myPid()})")
+                handler.removeCallbacks(heartbeat)
+                handler.postDelayed(heartbeat, 60_000)
+            }
+            intent.action == ACTION_STOP_READY -> readyMode = false
+        }
+        // Every start goes to the foreground before anything may stop the service:
+        // Android 8+ kills an app that stops a startForegroundService start without it.
+        if (!startInForeground() && !inForeground) {
+            if (jobs.hasWaiting) jobs.drain()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_READY) {
-            readyMode = true
-            AppLog.i("Runner", "always-ready mode on (pid=${android.os.Process.myPid()})")
-            handler.removeCallbacks(heartbeat)
-            handler.postDelayed(heartbeat, 60_000)
-        }
-        startInForeground()
+        foregroundWaiters.forEach { if (foregroundWaiters.remove(it)) it.run() }
         if (intent?.action == ACTION_KEEPALIVE) {
             keepUntil = System.currentTimeMillis() + KEEPALIVE_MS
             AppLog.i("Runner", "keepalive for ${KEEPALIVE_MS / 1000}s")
             handler.postDelayed({ stopIfIdle() }, KEEPALIVE_MS + 500)
         }
-        if (queue.isNotEmpty() && worker?.isAlive != true) {
-            worker = Thread({
-                while (true) {
-                    val work = queue.poll() ?: break
-                    try { work.run() } catch (t: Throwable) { AppLog.e("Runner", "job crashed", t) }
-                }
-                handler.post { stopIfIdle() }
-            }, "iorderprint-runner").also { it.start() }
-        }
+        if (jobs.hasWaiting) jobs.drain { handler.post { stopIfIdle() } }
+        if (intent?.action == ACTION_STOP_READY) handler.post { stopIfIdle() }
         return if (readyMode) START_STICKY else START_NOT_STICKY
     }
 
@@ -139,19 +160,20 @@ class JobRunnerService : Service() {
 
     private fun stopIfIdle() {
         if (readyMode) { startInForeground(); return }
-        val busy = worker?.isAlive == true || queue.isNotEmpty()
-        if (!busy && System.currentTimeMillis() >= keepUntil) {
+        if (!jobs.isBusy && System.currentTimeMillis() >= keepUntil) {
             AppLog.i("Runner", "idle, stopping")
-            stopSelf()
+            // Keeps running if a newer start is still on its way.
+            stopSelf(lastStartId)
         }
     }
 
-    private fun startInForeground() {
+    /** False when Android refuses (background start limits, Bluetooth access revoked). */
+    private fun startInForeground(): Boolean = try {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notif_channel_progress), NotificationManager.IMPORTANCE_MIN)
         )
-        val busy = worker?.isAlive == true || queue.isNotEmpty()
+        val busy = jobs.isBusy
         val notif = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(if (busy) android.R.drawable.stat_sys_upload else android.R.drawable.ic_menu_manage)
             .setContentTitle(getString(if (busy) R.string.status_printing else R.string.ready_notif))
@@ -161,5 +183,10 @@ class JobRunnerService : Service() {
             .build()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
         ServiceCompat.startForeground(this, NOTIF_ID, notif, type)
+        inForeground = true
+        true
+    } catch (e: Exception) {
+        AppLog.e("Runner", "foreground refused: ${e.message}")
+        false
     }
 }

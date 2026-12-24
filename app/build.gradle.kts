@@ -17,11 +17,11 @@ android {
         applicationId = "br.app.iorder.print"
         minSdk = 26
         targetSdk = 35
-        // CI sets an increasing number; 29 is only for local debug builds.
-        versionCode = System.getenv("IORDER_VERSION_CODE")?.toInt() ?: 29
+        // CI sets an increasing number; 30 is only for local debug builds.
+        versionCode = System.getenv("IORDER_VERSION_CODE")?.toInt() ?: 30
         versionName = "1.0.0"
         // Drop the libraries' other translations so the app is only English or Portuguese.
-        resourceConfigurations += listOf("pt", "pt-rBR", "pt-rPT")
+        resourceConfigurations += listOf("en", "pt", "pt-rBR", "pt-rPT")
     }
 
     signingConfigs {

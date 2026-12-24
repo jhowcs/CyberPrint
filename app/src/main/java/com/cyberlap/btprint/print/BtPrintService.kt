@@ -206,6 +206,11 @@ class BtPrintService : PrintService() {
                 tmp?.delete()
             }
         }
-        JobRunnerService.enqueue(appCtx, work)
+        if (!JobRunnerService.enqueue(appCtx, work)) {
+            runCatching { pfd.close() }
+            val msg = getString(R.string.err_queue_full)
+            PrintFailure.notify(appCtx, jobLabel, msg)
+            printJob.fail(msg)
+        }
     }
 }

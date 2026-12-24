@@ -15,7 +15,7 @@ class StringsTest {
             .associate { it.getAttribute("name") to it.textContent }
     }
 
-    private fun placeholders(s: String) = Regex("%\\d+\\$[a-z]").findAll(s).map { it.value }.sorted().toList()
+    private fun placeholders(s: String) = Regex("%(\\d+\\$)?[a-z]").findAll(s).map { it.value }.sorted().toList()
 
     @Test fun englishAndPortugueseHaveTheSameKeysAndPlaceholders() {
         val en = strings("values")
