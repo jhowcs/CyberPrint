@@ -175,7 +175,7 @@ class JobRunnerService : Service() {
         )
         val busy = jobs.isBusy
         val notif = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(if (busy) android.R.drawable.stat_sys_upload else android.R.drawable.ic_menu_manage)
+            .setSmallIcon(R.drawable.ic_stat_printer)
             .setContentTitle(getString(if (busy) R.string.status_printing else R.string.ready_notif))
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setSilent(true)
