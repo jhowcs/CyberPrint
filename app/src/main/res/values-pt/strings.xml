@@ -87,6 +87,7 @@
     <string name="picker_none_likely">Nenhum aparelho pareado parece uma impressora, por isso todos aparecem. Escolha a sua ou pareie uma nova.</string>
     <string name="picker_current">Impressora atual</string>
     <string name="picker_unnamed">Aparelho sem nome</string>
+    <string name="picker_grant_permission">Permitir Bluetooth</string>
     <string name="state_expanded">Aberto</string>
     <string name="state_collapsed">Fechado</string>
     <string name="status_chosen">Impressora escolhida. Imprima um teste para conferir.</string>

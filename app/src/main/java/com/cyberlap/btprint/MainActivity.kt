@@ -31,6 +31,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var b: ActivityMainBinding
     private lateinit var prefs: Prefs
     private var batteryAfterPermission = false
+    private var pairedBefore: Set<String>? = null
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         // Only Bluetooth is required; refusing notifications is not an error here.
@@ -44,6 +45,7 @@ class MainActivity : AppCompatActivity() {
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
         b.version.text = getString(R.string.version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        pairedBefore = savedInstanceState?.getStringArray(STATE_PAIRED_BEFORE)?.toSet()
         prefs = Prefs(this)
         AppLog.init(this)
         AppLog.i("Main", "opened; printer=${prefs.printerMac} paper=${prefs.paperMm} raster=${prefs.rasterMode} slow=${prefs.slowMode} feed=${prefs.feedLines} cut=${prefs.autoCut}")
@@ -54,10 +56,14 @@ class MainActivity : AppCompatActivity() {
 
         b.btnChoose.setOnClickListener { choosePrinter() }
         supportFragmentManager.setFragmentResultListener(PrinterPickerSheet.RESULT_CHOSEN, this) { _, _ ->
+            prefs.lastError = null
             refreshPrinterLabel()
             b.status.setText(R.string.status_chosen)
         }
-        b.btnPair.setOnClickListener { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+        b.btnPair.setOnClickListener {
+            pairedBefore = PrinterPickerSheet.snapshotPairedBefore(this)
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        }
         b.btnEnableService.setOnClickListener {
             try { startActivity(Intent(Settings.ACTION_PRINT_SETTINGS)) }
             catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
@@ -103,6 +109,11 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             AppLog.e("Main", "battery exemption request failed: ${e.message}")
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pairedBefore?.let { outState.putStringArray(STATE_PAIRED_BEFORE, it.toTypedArray()) }
     }
 
     override fun onResume() {
@@ -168,15 +179,19 @@ class MainActivity : AppCompatActivity() {
             b.printerName.setText(R.string.no_printer)
             b.printerMac.text = ""
         } else {
-            b.printerName.text = prefs.printerName ?: mac
+            b.printerName.text = PrinterPickerLogic.displayName(prefs.printerName, getString(R.string.picker_unnamed))
             b.printerMac.text = mac
         }
     }
 
     private fun choosePrinter() {
         if (!BtPrinter.hasPermission(this)) { ensurePermission(); return }
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
+        supportFragmentManager.executePendingTransactions()
         if (supportFragmentManager.findFragmentByTag(PrinterPickerSheet.TAG) != null) return
-        PrinterPickerSheet().show(supportFragmentManager, PrinterPickerSheet.TAG)
+        val before = pairedBefore
+        pairedBefore = null
+        PrinterPickerSheet.newInstance(before).show(supportFragmentManager, PrinterPickerSheet.TAG)
     }
 
     private fun printTestReceipt() {
@@ -224,5 +239,9 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.receipt_accents),
             TestReceipt.center(getString(R.string.receipt_thanks), cols),
         ).joinToString("\n")
+    }
+
+    companion object {
+        private const val STATE_PAIRED_BEFORE = "pairedBefore"
     }
 }

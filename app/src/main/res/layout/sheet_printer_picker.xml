@@ -30,6 +30,17 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:visibility="gone" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnPermission"
+            style="@style/Widget.Material3.Button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginTop="12dp"
+            android:minHeight="48dp"
+            android:text="@string/picker_grant_permission"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/newHeader"
             style="@style/Widget.IOrderPrint.SectionHeader"
@@ -69,6 +80,7 @@
             android:orientation="vertical" />
 
         <com.google.android.material.divider.MaterialDivider
+            android:id="@+id/pairDivider"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp" />
