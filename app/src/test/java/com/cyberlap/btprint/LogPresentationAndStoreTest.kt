@@ -75,6 +75,35 @@ class LogPresentationAndStoreTest {
     }
 
     @Test
+    fun groupSummaryByDayMergesNonMonotonicTimestampsWithoutDuplicateKeys() {
+        val tz = TimeZone.getTimeZone("America/Sao_Paulo")
+        val now = epoch(2026, Calendar.DECEMBER, 25, 19, 0, 0, tz)
+        val eventsNonMonotonic = listOf(
+            SummaryEvent(epoch(2026, Calendar.DECEMBER, 25, 18, 0, 0, tz), SummaryEventType.RECEIPT_SENT, null),
+            SummaryEvent(epoch(2026, Calendar.DECEMBER, 24, 23, 55, 0, tz), SummaryEventType.FIRST_CONNECT_FAILED),
+            SummaryEvent(epoch(2026, Calendar.DECEMBER, 25, 17, 0, 0, tz), SummaryEventType.TEST_SENT, 4),
+        )
+
+        val groups = LogPresentation.groupSummaryByDay(
+            eventsNewestFirst = eventsNonMonotonic,
+            nowMs = now,
+            datePattern = "dd/MM/yyyy",
+            locale = Locale.forLanguageTag("pt-BR"),
+            timeZone = tz,
+        )
+
+        assertEquals(2, groups.size)
+        assertEquals(groups.size, groups.map { it.dateKey }.distinct().size)
+        assertEquals("2026-12-25", groups[0].dateKey)
+        assertEquals(2, groups[0].events.size)
+        assertEquals(SummaryEventType.RECEIPT_SENT, groups[0].events[0].type)
+        assertEquals(SummaryEventType.TEST_SENT, groups[0].events[1].type)
+        assertEquals("2026-12-24", groups[1].dateKey)
+        assertEquals(1, groups[1].events.size)
+        assertEquals(SummaryEventType.FIRST_CONNECT_FAILED, groups[1].events[0].type)
+    }
+
+    @Test
     fun fullLogParsesOldestFirstWithErrorHighlightAndStackTraceContinuations() {
         val raw = """
             12-25 16:37:33.679 [18470] I/Runner: always-ready mode on (pid=18470)

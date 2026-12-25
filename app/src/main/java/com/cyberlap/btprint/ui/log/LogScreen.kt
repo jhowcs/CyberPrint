@@ -1,5 +1,6 @@
 package com.cyberlap.btprint.ui.log
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,7 +27,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
@@ -45,6 +55,7 @@ import com.cyberlap.btprint.ui.components.SectionLabel
 import com.cyberlap.btprint.ui.components.StatusIconTile
 import com.cyberlap.btprint.ui.components.StatusTone
 import com.cyberlap.btprint.ui.theme.IOrderDimens
+import com.cyberlap.btprint.ui.theme.IOrderShapes
 import com.cyberlap.btprint.ui.theme.IOrderTheme
 import java.util.TimeZone
 
@@ -122,7 +133,6 @@ fun LogScreen(
                 top = 12.dp,
                 bottom = 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "intro") {
                 Text(
@@ -133,7 +143,10 @@ fun LogScreen(
             }
 
             item(key = "actions") {
-                Column(verticalArrangement = Arrangement.spacedBy(IOrderDimens.itemGap)) {
+                Column(
+                    modifier = Modifier.padding(top = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(IOrderDimens.itemGap),
+                ) {
                     PrimaryButton(
                         text = stringResource(R.string.ds_log_share),
                         onClick = actions.onShare,
@@ -175,7 +188,7 @@ fun LogScreen(
 
             if (state.isEmpty) {
                 item(key = "empty") {
-                    LogEmptyState()
+                    LogEmptyState(modifier = Modifier.padding(top = 16.dp))
                 }
             } else {
                 item(key = "segmented") {
@@ -187,7 +200,7 @@ fun LogScreen(
                         selected = viewMode,
                         onSelect = { viewMode = it },
                         groupDescription = stringResource(R.string.ds_log_title),
-                        modifier = Modifier.padding(top = 8.dp),
+                        modifier = Modifier.padding(top = 24.dp),
                     )
                 }
 
@@ -195,29 +208,39 @@ fun LogScreen(
                     LogViewMode.Summary -> {
                         if (dayGroups.isEmpty()) {
                             item(key = "summary-empty") {
-                                LogEmptyState()
+                                LogEmptyState(modifier = Modifier.padding(top = 16.dp))
                             }
                         } else {
-                            dayGroups.forEach { group ->
-                                item(key = "day-${group.dateKey}") {
-                                    SummaryDaySection(group = group, timeZone = timeZone)
-                                }
+                            itemsIndexed(
+                                items = dayGroups,
+                                key = { index, group -> "day-$index-${group.dateKey}" },
+                            ) { _, group ->
+                                SummaryDaySection(
+                                    group = group,
+                                    timeZone = timeZone,
+                                    modifier = Modifier.padding(top = 16.dp),
+                                )
                             }
                         }
                     }
                     LogViewMode.Full -> {
-                        if (state.fullLogEntriesOldestFirst.isEmpty()) {
+                        val fullEntries = state.fullLogEntriesOldestFirst
+                        if (fullEntries.isEmpty()) {
                             item(key = "full-empty") {
-                                LogEmptyState()
+                                LogEmptyState(modifier = Modifier.padding(top = 16.dp))
                             }
                         } else {
-                            item(key = "full-card") {
-                                IOrderCard {
-                                    state.fullLogEntriesOldestFirst.forEachIndexed { index, entry ->
-                                        if (index > 0) IOrderDivider()
-                                        FullLogRow(entry = entry)
-                                    }
-                                }
+                            val lastIndex = fullEntries.lastIndex
+                            itemsIndexed(
+                                items = fullEntries,
+                                key = { index, _ -> "full-$index" },
+                            ) { index, entry ->
+                                FullLogCardRow(
+                                    entry = entry,
+                                    isFirst = index == 0,
+                                    isLast = index == lastIndex,
+                                    modifier = if (index == 0) Modifier.padding(top = 16.dp) else Modifier,
+                                )
                             }
                         }
                     }
@@ -246,13 +269,14 @@ fun LogScreen(
 private fun SummaryDaySection(
     group: SummaryDayGroup,
     timeZone: TimeZone,
+    modifier: Modifier = Modifier,
 ) {
     val label = if (group.isToday) {
         stringResource(R.string.ds_log_today, group.formattedDate)
     } else {
         group.formattedDate
     }
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
         SectionLabel(
             text = label,
             modifier = Modifier.padding(top = 4.dp),
@@ -369,6 +393,117 @@ private fun resolveSummaryCopy(event: SummaryEvent): SummaryEventCopy {
     }
 }
 
+/**
+ * Virtualized card slice for a single technical log entry so long logs stay lazy in [LazyColumn]
+ * while keeping flush rounded top/middle/bottom card borders matching [IOrderCard].
+ */
+@Composable
+private fun FullLogCardRow(
+    entry: FullLogEntry,
+    isFirst: Boolean,
+    isLast: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = IOrderTheme.colors
+    if (isFirst && isLast) {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = IOrderShapes.card,
+            color = colors.surface,
+            border = BorderStroke(IOrderDimens.borderWidth, colors.border),
+            shadowElevation = 1.dp,
+        ) {
+            FullLogRow(entry = entry)
+        }
+        return
+    }
+
+    val radius = 14.dp
+    val shape = RoundedCornerShape(
+        topStart = if (isFirst) radius else 0.dp,
+        topEnd = if (isFirst) radius else 0.dp,
+        bottomStart = if (isLast) radius else 0.dp,
+        bottomEnd = if (isLast) radius else 0.dp,
+    )
+    val borderColor = colors.border
+    val strokeDp = IOrderDimens.borderWidth
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface)
+            .drawWithContent {
+                drawContent()
+                val strokePx = strokeDp.toPx()
+                val half = strokePx / 2f
+                val r = minOf(radius.toPx(), size.height, size.width / 2f)
+                val arcSpan = (2f * (r - half)).coerceAtLeast(0f)
+                when {
+                    isFirst -> {
+                        val path = Path().apply {
+                            moveTo(half, size.height)
+                            lineTo(half, r)
+                            arcTo(
+                                rect = Rect(half, half, half + arcSpan, half + arcSpan),
+                                startAngleDegrees = 180f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false,
+                            )
+                            lineTo(size.width - r, half)
+                            arcTo(
+                                rect = Rect(size.width - half - arcSpan, half, size.width - half, half + arcSpan),
+                                startAngleDegrees = 270f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false,
+                            )
+                            lineTo(size.width - half, size.height)
+                        }
+                        drawPath(path, color = borderColor, style = Stroke(width = strokePx))
+                    }
+                    isLast -> {
+                        val path = Path().apply {
+                            moveTo(half, 0f)
+                            lineTo(half, size.height - r)
+                            arcTo(
+                                rect = Rect(half, size.height - half - arcSpan, half + arcSpan, size.height - half),
+                                startAngleDegrees = 180f,
+                                sweepAngleDegrees = -90f,
+                                forceMoveTo = false,
+                            )
+                            lineTo(size.width - r, size.height - half)
+                            arcTo(
+                                rect = Rect(
+                                    size.width - half - arcSpan,
+                                    size.height - half - arcSpan,
+                                    size.width - half,
+                                    size.height - half,
+                                ),
+                                startAngleDegrees = 90f,
+                                sweepAngleDegrees = -90f,
+                                forceMoveTo = false,
+                            )
+                            lineTo(size.width - half, 0f)
+                        }
+                        drawPath(path, color = borderColor, style = Stroke(width = strokePx))
+                    }
+                    else -> {
+                        drawLine(borderColor, Offset(half, 0f), Offset(half, size.height), strokeWidth = strokePx)
+                        drawLine(
+                            borderColor,
+                            Offset(size.width - half, 0f),
+                            Offset(size.width - half, size.height),
+                            strokeWidth = strokePx,
+                        )
+                    }
+                }
+            },
+    ) {
+        if (!isFirst) IOrderDivider()
+        FullLogRow(entry = entry)
+    }
+}
+
 @Composable
 private fun FullLogRow(entry: FullLogEntry) {
     val colors = IOrderTheme.colors
@@ -398,10 +533,10 @@ private fun FullLogRow(entry: FullLogEntry) {
 }
 
 @Composable
-private fun LogEmptyState() {
+private fun LogEmptyState(modifier: Modifier = Modifier) {
     val colors = IOrderTheme.colors
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 56.dp),
         contentAlignment = Alignment.Center,

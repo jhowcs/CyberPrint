@@ -55,37 +55,23 @@ object LogPresentation {
         val displayFmt = SimpleDateFormat(datePattern, locale).apply { this.timeZone = timeZone }
         val todayKey = dayKey(nowMs, timeZone, keyFmt)
 
-        val groups = ArrayList<SummaryDayGroup>()
-        var currentKey: String? = null
-        var currentDisplay = ""
-        var currentList = ArrayList<SummaryEvent>()
-
+        // Merge same-day events via LinkedHashMap so non-monotonic clock steps never emit duplicate dateKeys.
+        val buckets = LinkedHashMap<String, Pair<String, MutableList<SummaryEvent>>>()
         for (event in eventsNewestFirst) {
             val k = dayKey(event.timestampMs, timeZone, keyFmt)
-            if (k != currentKey) {
-                if (currentKey != null) {
-                    groups += SummaryDayGroup(
-                        dateKey = currentKey,
-                        formattedDate = currentDisplay,
-                        isToday = currentKey == todayKey,
-                        events = currentList,
-                    )
-                }
-                currentKey = k
-                currentDisplay = displayFmt.format(Date(event.timestampMs))
-                currentList = ArrayList()
+            val bucket = buckets.getOrPut(k) {
+                displayFmt.format(Date(event.timestampMs)) to ArrayList()
             }
-            currentList += event
+            bucket.second += event
         }
-        if (currentKey != null) {
-            groups += SummaryDayGroup(
-                dateKey = currentKey,
-                formattedDate = currentDisplay,
-                isToday = currentKey == todayKey,
-                events = currentList,
+        return buckets.map { (dateKey, pair) ->
+            SummaryDayGroup(
+                dateKey = dateKey,
+                formattedDate = pair.first,
+                isToday = dateKey == todayKey,
+                events = pair.second,
             )
         }
-        return groups
     }
 
     /** Formats a summary event's local time as HH:mm:ss. */
