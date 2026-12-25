@@ -1,6 +1,6 @@
 # Changelog / Novidades
 
-## 1.0.0 (not released yet / ainda não lançada)
+## 1.0.0 (2026-12-25)
 
 ### Português
 
