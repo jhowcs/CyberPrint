@@ -51,4 +51,4 @@ Before clicking **Approve and deploy** on the `signing` environment:
 
 Based on [CyberPrint](https://github.com/mohammad-sharif99/CyberPrint) by Mohammad Alshref (CyberLap), which provides the print service and Bluetooth transport. [MIT licence](LICENSE), original copyright © 2026 Mohammad Alshref.
 
-Bundled UI typeface: [Manrope](https://fonts.google.com/specimen/Manrope) (SIL Open Font License 1.1).
+Bundled UI typeface: [Manrope](https://fonts.google.com/specimen/Manrope) ([SIL Open Font License 1.1](LICENSES/Manrope-OFL.txt)).

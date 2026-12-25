@@ -251,14 +251,11 @@ fun SecondaryButton(
         onClick = onClick,
         enabled = enabled,
         shape = IOrderShapes.control,
-        border = BorderStroke(
-            IOrderDimens.borderWidth,
-            if (enabled) colors.borderStrong else colors.borderStrong.copy(alpha = IOrderDimens.disabledAlpha),
-        ),
+        border = BorderStroke(IOrderDimens.borderWidth, colors.borderStrong),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = Color.Transparent,
             contentColor = colors.text,
-            disabledContentColor = colors.text.copy(alpha = IOrderDimens.disabledAlpha),
+            disabledContentColor = colors.text,
         ),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         modifier = modifier

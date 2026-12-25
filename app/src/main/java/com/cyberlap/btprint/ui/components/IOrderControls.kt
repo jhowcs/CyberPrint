@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -300,7 +301,7 @@ fun IOrderLargeStepper(
             modifier = Modifier
                 .weight(1f)
                 .padding(horizontal = 8.dp)
-                .semantics {
+                .clearAndSetSemantics {
                     liveRegion = LiveRegionMode.Polite
                     contentDescription = "$label: $valueText"
                 },
@@ -420,15 +421,21 @@ private fun RepeatingStepperButton(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    if (!currentEnabled) return@awaitEachGesture
+                    var repeated = false
                     val repeatJob = scope.launch {
                         delay(450L)
                         while (currentEnabled) {
+                            repeated = true
                             currentOnStep()
                             delay(90L)
                         }
                     }
-                    waitForUpOrCancellation()
+                    val up = waitForUpOrCancellation()
                     repeatJob.cancel()
+                    if (repeated) {
+                        up?.consume()
+                    }
                 }
             }
             .semantics { contentDescription = contentDescriptionText },
