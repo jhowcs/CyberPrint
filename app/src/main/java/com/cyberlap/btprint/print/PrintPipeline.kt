@@ -18,8 +18,10 @@ import java.io.IOException
 import java.io.InputStream
 
 /** Turns bitmaps / PDFs into ESC/POS and ships them to the configured printer. */
-class PrintPipeline(private val ctx: Context) {
-    private val prefs = Prefs(ctx)
+class PrintPipeline(
+    private val ctx: Context,
+    private val prefs: Prefs = Prefs(ctx),
+) {
 
     /** Render every page of a PDF to a bitmap exactly [dots] wide. */
     fun renderPdf(file: File, dots: Int, onPage: (Bitmap) -> Unit) {
