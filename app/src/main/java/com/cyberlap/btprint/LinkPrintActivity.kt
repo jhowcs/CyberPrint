@@ -77,10 +77,17 @@ class LinkPrintActivity : Activity() {
         }
         val work = Runnable {
             try {
-                PrintPipeline(app).send(listOf(bytes), mac)
+                val outcome = PrintPipeline(app).send(listOf(bytes), mac)
                 Prefs(app).lastError = null
+                SummaryEvents.recordSendSuccess(
+                    ctx = app,
+                    isTest = false,
+                    reusedConnection = outcome.reusedConnection,
+                    connectDurationMs = outcome.connectDurationMs,
+                )
             } catch (e: Exception) {
                 AppLog.e("Link", "print failed", e)
+                SummaryEvents.record(app, SummaryEventType.PRINTER_NO_ANSWER)
                 PrintFailure.report(app, app.getString(R.string.app_name), e)
             }
         }

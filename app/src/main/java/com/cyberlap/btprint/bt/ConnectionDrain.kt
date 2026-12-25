@@ -74,17 +74,21 @@ internal class LinkPool<S>(
         cancelPendingIdle: () -> Unit = {},
         scheduleIdle: (Long) -> Unit = {},
         scheduleDrainClose: (Long) -> Unit = {},
-    ) = synchronized(lock) {
+        onExit: (String?) -> Unit = {},
+    ): Boolean = synchronized(lock) {
         cancelPendingIdle()
         disarmIdle()
         var idleArmed = false
+        var reused = false
         try {
-            val (initial, reused) = acquire(mac, connect)
+            val (initial, initialReused) = acquire(mac, connect)
+            reused = initialReused
             val entry = try {
                 SendRetry.send(
                     link = initial,
-                    reused = reused,
+                    reused = initialReused,
                     reconnect = {
+                        reused = false
                         closeHeld("stale", drain = false)
                         acquire(mac, connect).first
                     },
@@ -111,6 +115,7 @@ internal class LinkPool<S>(
             } else {
                 closeHeld("job done", drain = true)
             }
+            reused
         } finally {
             val stillHeld = held
             if (stillHeld != null && !idleArmed) {
@@ -120,6 +125,45 @@ internal class LinkPool<S>(
                     scheduleDrainClose(gen)
                 }
             }
+            onExit(healthyHeldMacLocked())
+        }
+    }
+
+    /**
+     * Opens or verifies a connection to [mac] without writing any bytes (used by "Try again").
+     * Returns true if an already-open healthy connection was reused.
+     */
+    fun connectOnly(
+        mac: String,
+        keepOpen: Boolean,
+        connect: () -> S,
+        cancelPendingIdle: () -> Unit = {},
+        scheduleIdle: (Long) -> Unit = {},
+        scheduleDrainClose: (Long) -> Unit = {},
+        onExit: (String?) -> Unit = {},
+    ): Boolean = synchronized(lock) {
+        cancelPendingIdle()
+        disarmIdle()
+        var idleArmed = false
+        try {
+            val (_, reused) = acquire(mac, connect)
+            if (keepOpen) {
+                scheduleIdle(armIdle())
+                idleArmed = true
+            } else {
+                closeHeld("check done", drain = true)
+            }
+            reused
+        } finally {
+            val stillHeld = held
+            if (stillHeld != null && !idleArmed) {
+                val gen = armIdle()
+                scheduleIdle(gen)
+                if (!keepOpen || stillHeld.mac != mac || !stillHeld.reusable) {
+                    scheduleDrainClose(gen)
+                }
+            }
+            onExit(healthyHeldMacLocked())
         }
     }
 
@@ -194,6 +238,12 @@ internal class LinkPool<S>(
         onClose()
         closeHeld(why, drain = true)
     }
+
+    private fun healthyHeldMacLocked(): String? =
+        held?.takeIf { it.reusable && isHealthy(it.link) }?.mac
+
+    /** Returns the MAC of the currently held healthy connection, or null if none is open. */
+    fun healthyHeldMac(): String? = synchronized(lock) { healthyHeldMacLocked() }
 
     internal fun heldMacForTest(): String? = synchronized(lock) { held?.mac }
 }

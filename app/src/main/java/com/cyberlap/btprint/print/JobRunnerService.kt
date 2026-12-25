@@ -13,6 +13,8 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.cyberlap.btprint.AppLog
 import com.cyberlap.btprint.R
+import com.cyberlap.btprint.SummaryEventType
+import com.cyberlap.btprint.SummaryEvents
 import com.cyberlap.btprint.bt.BtPrinter
 import com.cyberlap.btprint.Prefs
 import java.util.concurrent.CopyOnWriteArraySet
@@ -115,6 +117,7 @@ class JobRunnerService : Service() {
             intent == null || intent.action == ACTION_READY -> {
                 readyMode = true
                 AppLog.i("Runner", "always-ready mode on (pid=${android.os.Process.myPid()})")
+                SummaryEvents.record(this, SummaryEventType.ALWAYS_READY_ON)
                 handler.removeCallbacks(heartbeat)
                 handler.postDelayed(heartbeat, 60_000)
             }
