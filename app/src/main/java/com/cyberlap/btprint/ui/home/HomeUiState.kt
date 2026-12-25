@@ -43,6 +43,7 @@ data class HomeUiState(
     /** Non-null on Android 13+ when PrintManager.isPrintServiceEnabled is available. */
     val printServiceEnabled: Boolean?,
     val showTestQuestion: Boolean,
+    val primaryActionInFlight: Boolean = false,
     val versionName: String,
     val versionCode: Int,
 )

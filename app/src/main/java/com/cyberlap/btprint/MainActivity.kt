@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private var printServiceEnabled by mutableStateOf<Boolean?>(null)
     private var showTestQuestion by mutableStateOf(false)
     private var showQuickSettings by mutableStateOf(false)
+    private var actionInFlight by mutableStateOf(false)
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refreshSystemState()
@@ -132,6 +133,7 @@ class MainActivity : AppCompatActivity() {
                     alwaysReady = settings.alwaysReady,
                     printServiceEnabled = printServiceEnabled,
                     showTestQuestion = showTestQuestion,
+                    primaryActionInFlight = actionInFlight,
                     versionName = BuildConfig.VERSION_NAME,
                     versionCode = BuildConfig.VERSION_CODE,
                 )
@@ -185,11 +187,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // BluetoothAdapter.ACTION_STATE_CHANGED is sent by com.android.bluetooth (BLUETOOTH_UID,
+        // not SYSTEM_UID), so Android 13+ requires RECEIVER_EXPORTED (matches PrinterPickerSheet).
+        // btStateReceiver ignores all intent extras and only re-reads live adapter state.
         ContextCompat.registerReceiver(
             this,
             btStateReceiver,
             IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            ContextCompat.RECEIVER_EXPORTED,
         )
     }
 
@@ -356,57 +361,69 @@ class MainActivity : AppCompatActivity() {
      * Never reprints an order.
      */
     private fun retryConnection() {
+        if (actionInFlight) return
         val mac = prefs.printerMac ?: run { choosePrinter(); return }
         showTestQuestion = false
+        actionInFlight = true
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { BtPrinter(this@MainActivity).reconnect(mac, prefs.keepConnection) }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching { BtPrinter(this@MainActivity).reconnect(mac, prefs.keepConnection) }
+                }
+                result.onSuccess {
+                    prefs.lastError = null
+                    AppLog.i("Main", "reconnect ok")
+                }.onFailure { err ->
+                    prefs.lastError = PrintFailure.message(this@MainActivity, err)
+                    SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                    AppLog.e("Main", "reconnect failed", err)
+                }
+            } finally {
+                actionInFlight = false
+                refreshSystemState()
             }
-            result.onSuccess {
-                prefs.lastError = null
-                AppLog.i("Main", "reconnect ok")
-            }.onFailure { err ->
-                prefs.lastError = PrintFailure.message(this@MainActivity, err)
-                SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
-                AppLog.e("Main", "reconnect failed", err)
-            }
-            refreshSystemState()
         }
     }
 
     private fun printTestReceipt() {
+        if (actionInFlight) return
         if (prefs.printerMac == null) {
             choosePrinter()
             return
         }
         showTestQuestion = false
+        actionInFlight = true
         lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bmp = TextRenderer.render(testReceipt(), prefs.dots, TestReceipt.columns(prefs.paperMm))
-                    try {
-                        PrintPipeline(this@MainActivity).printBitmaps(listOf(bmp), prefs.dots)
-                    } finally {
-                        bmp.recycle()
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bmp = TextRenderer.render(testReceipt(), prefs.dots, TestReceipt.columns(prefs.paperMm))
+                        try {
+                            PrintPipeline(this@MainActivity).printBitmaps(listOf(bmp), prefs.dots)
+                        } finally {
+                            bmp.recycle()
+                        }
                     }
                 }
+                result.onSuccess { outcome ->
+                    prefs.lastError = null
+                    showTestQuestion = true
+                    SummaryEvents.recordSendSuccess(
+                        ctx = this@MainActivity,
+                        isTest = true,
+                        reusedConnection = outcome.reusedConnection,
+                        connectDurationMs = outcome.connectDurationMs,
+                    )
+                    AppLog.i("Main", "test print done")
+                }.onFailure { err ->
+                    prefs.lastError = PrintFailure.message(this@MainActivity, err)
+                    SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                    AppLog.e("Main", "test print failed", err)
+                }
+            } finally {
+                actionInFlight = false
+                refreshSystemState()
             }
-            result.onSuccess { outcome ->
-                prefs.lastError = null
-                showTestQuestion = true
-                SummaryEvents.recordSendSuccess(
-                    ctx = this@MainActivity,
-                    isTest = true,
-                    reusedConnection = outcome.reusedConnection,
-                    connectDurationMs = outcome.connectDurationMs,
-                )
-                AppLog.i("Main", "test print done")
-            }.onFailure { err ->
-                prefs.lastError = PrintFailure.message(this@MainActivity, err)
-                SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
-                AppLog.e("Main", "test print failed", err)
-            }
-            refreshSystemState()
         }
     }
 

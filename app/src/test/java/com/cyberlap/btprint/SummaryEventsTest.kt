@@ -50,10 +50,29 @@ class SummaryEventsTest {
         assertEquals(SummaryEvent(3_000L, SummaryEventType.FIRST_CONNECT_FAILED, null), display[4])
         assertEquals(SummaryEvent(2_000L, SummaryEventType.ALWAYS_READY_ON, null), display[5])
 
-        // Verify strict 3-column TSV format on disk
+        // Verify strict 3-column TSV format on disk (consecutive neutral events collapsed on write)
         val lines = file.readLines()
-        assertEquals(7, lines.size)
+        assertEquals(6, lines.size)
         assertTrue(lines.all { it.split('\t').size == 3 })
+    }
+
+    @Test
+    fun repeatedNeutralEventsDoNotEvictEarlierPrintOrErrorEvents() {
+        var now = 1_000L
+        val file = File(tempFolder.newFolder(), "no_evict.tsv")
+        val log = SummaryEventLog(file, clock = { now++ })
+
+        log.record(SummaryEventType.RECEIPT_SENT, connectSeconds = 2)
+        log.record(SummaryEventType.PRINTER_NO_ANSWER)
+        repeat(SummaryEventLog.MAX_EVENTS + 50) {
+            log.record(SummaryEventType.ALWAYS_READY_ON)
+        }
+
+        val loaded = SummaryEventLog(file).read()
+        assertEquals(3, loaded.size)
+        assertEquals(SummaryEventType.RECEIPT_SENT, loaded[0].type)
+        assertEquals(SummaryEventType.PRINTER_NO_ANSWER, loaded[1].type)
+        assertEquals(SummaryEventType.ALWAYS_READY_ON, loaded[2].type)
     }
 
     @Test

@@ -74,6 +74,7 @@ internal class LinkPool<S>(
         cancelPendingIdle: () -> Unit = {},
         scheduleIdle: (Long) -> Unit = {},
         scheduleDrainClose: (Long) -> Unit = {},
+        onExit: (String?) -> Unit = {},
     ): Boolean = synchronized(lock) {
         cancelPendingIdle()
         disarmIdle()
@@ -124,6 +125,7 @@ internal class LinkPool<S>(
                     scheduleDrainClose(gen)
                 }
             }
+            onExit(healthyHeldMacLocked())
         }
     }
 
@@ -137,16 +139,32 @@ internal class LinkPool<S>(
         connect: () -> S,
         cancelPendingIdle: () -> Unit = {},
         scheduleIdle: (Long) -> Unit = {},
+        scheduleDrainClose: (Long) -> Unit = {},
+        onExit: (String?) -> Unit = {},
     ): Boolean = synchronized(lock) {
         cancelPendingIdle()
         disarmIdle()
-        val (_, reused) = acquire(mac, connect)
-        if (keepOpen) {
-            scheduleIdle(armIdle())
-        } else {
-            closeHeld("check done", drain = false)
+        var idleArmed = false
+        try {
+            val (_, reused) = acquire(mac, connect)
+            if (keepOpen) {
+                scheduleIdle(armIdle())
+                idleArmed = true
+            } else {
+                closeHeld("check done", drain = true)
+            }
+            reused
+        } finally {
+            val stillHeld = held
+            if (stillHeld != null && !idleArmed) {
+                val gen = armIdle()
+                scheduleIdle(gen)
+                if (!keepOpen || stillHeld.mac != mac || !stillHeld.reusable) {
+                    scheduleDrainClose(gen)
+                }
+            }
+            onExit(healthyHeldMacLocked())
         }
-        reused
     }
 
     /** Must be called under [withLock]. Returns a healthy link for [mac] and whether it was reused. */
@@ -221,10 +239,11 @@ internal class LinkPool<S>(
         closeHeld(why, drain = true)
     }
 
-    /** Returns the MAC of the currently held healthy connection, or null if none is open. */
-    fun healthyHeldMac(): String? = synchronized(lock) {
+    private fun healthyHeldMacLocked(): String? =
         held?.takeIf { it.reusable && isHealthy(it.link) }?.mac
-    }
+
+    /** Returns the MAC of the currently held healthy connection, or null if none is open. */
+    fun healthyHeldMac(): String? = synchronized(lock) { healthyHeldMacLocked() }
 
     internal fun heldMacForTest(): String? = synchronized(lock) { held?.mac }
 }

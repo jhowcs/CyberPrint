@@ -61,7 +61,13 @@ internal class SummaryEventLog(
             connectSeconds = safeSeconds,
         )
         synchronized(lock) {
-            val updated = (_events.value + entry).takeLast(MAX_EVENTS)
+            val current = _events.value
+            val next = if (type.isNeutral && current.lastOrNull()?.type == type) {
+                current.dropLast(1) + entry
+            } else {
+                current + entry
+            }
+            val updated = next.takeLast(MAX_EVENTS)
             _events.value = updated
             writeToDisk(updated)
         }

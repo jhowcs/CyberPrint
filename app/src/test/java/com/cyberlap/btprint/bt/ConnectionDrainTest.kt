@@ -577,14 +577,94 @@ class ConnectionDrainTest {
         assertTrue(reused2)
         assertEquals(1, connects)
 
-        // When keepOpen is false, connectOnly closes immediately after verifying.
+        // When keepOpen is false, connectOnly closes immediately after verifying (0 ms on fresh link).
+        var exitMac: String? = "unset"
         val reused3 = h.pool.connectOnly(
             mac = "AA:01",
             keepOpen = false,
             connect = { connects++; FakeSocket("AA:01") },
             scheduleIdle = { h.idleScheduled += it },
+            onExit = { exitMac = it },
         )
         assertTrue(reused3)
         assertNull(h.pool.healthyHeldMac())
+        assertNull(exitMac)
+        assertTrue(h.sleeps.isEmpty())
+    }
+
+    @Test fun connectOnlyKeepOpenFalseDrainsReusedLinkAndRecoversOnInterrupt() {
+        val h = Harness()
+        // Job 1 leaves 400 ms of drain on AA:01.
+        val sockA = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        h.sleeps.clear()
+        h.idleScheduled.clear()
+        h.drainCloseScheduled.clear()
+
+        // connectOnly(keepOpen = false) on AA:01 must finish the remaining 400 ms drain before closing.
+        var exitMac: String? = "unset"
+        val reused = h.pool.connectOnly(
+            mac = "AA:01",
+            keepOpen = false,
+            connect = { FakeSocket("AA:01") },
+            scheduleIdle = { h.idleScheduled += it },
+            scheduleDrainClose = { h.drainCloseScheduled += it },
+            onExit = { exitMac = it },
+        )
+        assertTrue(reused)
+        assertTrue(sockA.closed)
+        assertNull(exitMac)
+        assertEquals(listOf(400L), h.sleeps)
+
+        // Now interrupt connectOnly while switching from a draining link to BB:02:
+        // must leave AA:01 intact, arm idle + drain close, and report AA:01 to onExit.
+        val sockA2 = h.runJob("AA:01", bytes = 4_000, keepOpen = true)
+        h.sleeps.clear()
+        h.idleScheduled.clear()
+        h.drainCloseScheduled.clear()
+        h.sleepHook = { throw InterruptedException("cancelled during connectOnly drain") }
+        var interruptedExitMac: String? = null
+        try {
+            h.pool.connectOnly(
+                mac = "BB:02",
+                keepOpen = true,
+                connect = { FakeSocket("BB:02") },
+                scheduleIdle = { h.idleScheduled += it },
+                scheduleDrainClose = { h.drainCloseScheduled += it },
+                onExit = { interruptedExitMac = it },
+            )
+            fail("expected InterruptedException")
+        } catch (_: InterruptedException) {
+            // expected
+        }
+        h.sleepHook = null
+
+        assertFalse(sockA2.closed)
+        assertEquals("AA:01", interruptedExitMac)
+        assertEquals(1, h.idleScheduled.size)
+        assertEquals(h.idleScheduled, h.drainCloseScheduled)
+    }
+
+    @Test fun runJobReportsHealthyMacToOnExitInsideLock() {
+        val h = Harness()
+        val observed = mutableListOf<String?>()
+        h.pool.runJob(
+            mac = "AA:01",
+            totalBytes = 4_000,
+            slowMode = false,
+            keepOpen = true,
+            connect = { FakeSocket("AA:01") },
+            write = { _, written -> written(4_000) },
+            onExit = { observed += it },
+        )
+        h.pool.runJob(
+            mac = "AA:01",
+            totalBytes = 4_000,
+            slowMode = false,
+            keepOpen = false,
+            connect = { FakeSocket("AA:01") },
+            write = { _, written -> written(4_000) },
+            onExit = { observed += it },
+        )
+        assertEquals(listOf("AA:01", null), observed)
     }
 }

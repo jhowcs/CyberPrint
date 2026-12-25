@@ -415,6 +415,7 @@ private fun PrinterStatusCard(
         }
 
         // Action area
+        val buttonLoading = pres.loading || state.primaryActionInFlight
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -424,7 +425,7 @@ private fun PrinterStatusCard(
             PrimaryButton(
                 text = stringResource(pres.actionRes),
                 onClick = actions.onPrimaryAction,
-                loading = pres.loading,
+                loading = buttonLoading,
             )
 
             if (state.cardState is PrinterCardState.NoPrinter) {
@@ -435,7 +436,7 @@ private fun PrinterStatusCard(
                 )
             }
 
-            if (state.showTestQuestion && !pres.loading && state.cardState is PrinterCardState.Ready) {
+            if (state.showTestQuestion && !buttonLoading && state.cardState is PrinterCardState.Ready) {
                 TestQuestionRow(
                     onYes = actions.onTestQuestionYes,
                     onNo = actions.onTestQuestionNo,

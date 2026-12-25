@@ -71,10 +71,11 @@ class BtPrinter(private val ctx: Context) {
                         if (n < 0) break
                     }
                 } catch (_: Exception) {}
-                if (alive) AppLog.i("BT", "printer closed the link")
+                val unexpected = alive
+                if (unexpected) AppLog.i("BT", "printer closed the link")
                 alive = false
-                if (PrinterLiveStateHolder.state.value.connectedMac == mac) {
-                    PrinterLiveStateHolder.setConnectedMac(null)
+                if (unexpected) {
+                    PrinterLiveStateHolder.setConnectedMac(pool.healthyHeldMac())
                 }
             }, "iorderprint-bt-reader").apply { isDaemon = true; start() }
 
@@ -83,9 +84,6 @@ class BtPrinter(private val ctx: Context) {
             fun close() {
                 alive = false
                 try { socket.close() } catch (_: Exception) {}
-                if (PrinterLiveStateHolder.state.value.connectedMac == mac) {
-                    PrinterLiveStateHolder.setConnectedMac(null)
-                }
             }
         }
 
@@ -104,7 +102,12 @@ class BtPrinter(private val ctx: Context) {
 
         private fun scheduleIdle(gen: Long) {
             cancelPendingIdle()
-            val task = Runnable { closeExecutor.execute { pool.closeIdle(gen) } }
+            val task = Runnable {
+                closeExecutor.execute {
+                    pool.closeIdle(gen)
+                    PrinterLiveStateHolder.setConnectedMac(pool.healthyHeldMac())
+                }
+            }
             pendingIdle = task
             main.postDelayed(task, IDLE_CLOSE_MS)
         }
@@ -112,6 +115,7 @@ class BtPrinter(private val ctx: Context) {
         private fun drainCloseAsync(gen: Long, why: String) {
             closeExecutor.execute {
                 pool.closeIdle(gen, why) { cancelPendingIdle() }
+                PrinterLiveStateHolder.setConnectedMac(pool.healthyHeldMac())
             }
         }
 
@@ -147,23 +151,21 @@ class BtPrinter(private val ctx: Context) {
         try { adapter.cancelDiscovery() } catch (_: Exception) {}
 
         var connectDurationMs = 0L
-        try {
-            val reused = pool.connectOnly(
-                mac = mac,
-                keepOpen = keepOpen,
-                connect = {
-                    val t0 = System.currentTimeMillis()
-                    val held = connectHeld(adapter, mac)
-                    connectDurationMs = System.currentTimeMillis() - t0
-                    held
-                },
-                cancelPendingIdle = { cancelPendingIdle() },
-                scheduleIdle = { gen -> scheduleIdle(gen) },
-            )
-            return PrintOutcome(reusedConnection = reused, connectDurationMs = connectDurationMs)
-        } finally {
-            PrinterLiveStateHolder.update(PrinterPhase.Idle, pool.healthyHeldMac())
-        }
+        val reused = pool.connectOnly(
+            mac = mac,
+            keepOpen = keepOpen,
+            connect = {
+                val t0 = System.currentTimeMillis()
+                val held = connectHeld(adapter, mac)
+                connectDurationMs = System.currentTimeMillis() - t0
+                held
+            },
+            cancelPendingIdle = { cancelPendingIdle() },
+            scheduleIdle = { gen -> scheduleIdle(gen) },
+            scheduleDrainClose = { gen -> drainCloseAsync(gen, "cancelled") },
+            onExit = { healthyMac -> PrinterLiveStateHolder.update(PrinterPhase.Idle, healthyMac) },
+        )
+        return PrintOutcome(reusedConnection = reused, connectDurationMs = connectDurationMs)
     }
 
     /**
@@ -190,31 +192,28 @@ class BtPrinter(private val ctx: Context) {
         val slowMode = interChunkDelayMs > 0
         var connectDurationMs = 0L
 
-        try {
-            val reused = pool.runJob(
-                mac = mac,
-                totalBytes = totalBytes,
-                slowMode = slowMode,
-                keepOpen = keepOpen,
-                connect = {
-                    val t0 = System.currentTimeMillis()
-                    val held = connectHeld(adapter, mac)
-                    connectDurationMs = System.currentTimeMillis() - t0
-                    held
-                },
-                write = { link, written ->
-                    PrinterLiveStateHolder.setPhase(PrinterPhase.Printing)
-                    send(link.socket, chunks, interChunkDelayMs, pace, written)
-                },
-                onWriteFailure = { AppLog.e("BT", "write failed (${it.message})") },
-                cancelPendingIdle = { cancelPendingIdle() },
-                scheduleIdle = { gen -> scheduleIdle(gen) },
-                scheduleDrainClose = { gen -> drainCloseAsync(gen, "cancelled") },
-            )
-            return PrintOutcome(reusedConnection = reused, connectDurationMs = connectDurationMs)
-        } finally {
-            PrinterLiveStateHolder.update(PrinterPhase.Idle, pool.healthyHeldMac())
-        }
+        val reused = pool.runJob(
+            mac = mac,
+            totalBytes = totalBytes,
+            slowMode = slowMode,
+            keepOpen = keepOpen,
+            connect = {
+                val t0 = System.currentTimeMillis()
+                val held = connectHeld(adapter, mac)
+                connectDurationMs = System.currentTimeMillis() - t0
+                held
+            },
+            write = { link, written ->
+                PrinterLiveStateHolder.setPhase(PrinterPhase.Printing)
+                send(link.socket, chunks, interChunkDelayMs, pace, written)
+            },
+            onWriteFailure = { AppLog.e("BT", "write failed (${it.message})") },
+            cancelPendingIdle = { cancelPendingIdle() },
+            scheduleIdle = { gen -> scheduleIdle(gen) },
+            scheduleDrainClose = { gen -> drainCloseAsync(gen, "cancelled") },
+            onExit = { healthyMac -> PrinterLiveStateHolder.update(PrinterPhase.Idle, healthyMac) },
+        )
+        return PrintOutcome(reusedConnection = reused, connectDurationMs = connectDurationMs)
     }
 
     @SuppressLint("MissingPermission")
