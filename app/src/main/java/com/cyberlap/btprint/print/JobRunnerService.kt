@@ -41,9 +41,11 @@ class JobRunnerService : Service() {
         private const val ACTION_STOP_READY = "stop_ready"
         private const val KEEPALIVE_MS = 120_000L
         @Volatile private var readyMode = false
+        @Volatile internal var startForegroundOverrideForTest: (() -> Boolean)? = null
 
         internal fun resetReadyModeForTest() {
             readyMode = false
+            startForegroundOverrideForTest = null
         }
 
         /**
@@ -117,18 +119,8 @@ class JobRunnerService : Service() {
                 return START_NOT_STICKY
             }
         }
-        when {
-            intent == null || intent.action == ACTION_READY -> {
-                val wasReady = readyMode
-                readyMode = true
-                AppLog.i("Runner", "always-ready mode on (pid=${android.os.Process.myPid()})")
-                if (!wasReady) {
-                    SummaryEvents.record(this, SummaryEventType.ALWAYS_READY_ON)
-                }
-                handler.removeCallbacks(heartbeat)
-                handler.postDelayed(heartbeat, 60_000)
-            }
-            intent.action == ACTION_STOP_READY -> readyMode = false
+        if (intent?.action == ACTION_STOP_READY) {
+            readyMode = false
         }
         // Every start goes to the foreground before anything may stop the service:
         // Android 8+ kills an app that stops a startForegroundService start without it.
@@ -136,6 +128,16 @@ class JobRunnerService : Service() {
             if (jobs.hasWaiting) jobs.drain()
             stopSelf(startId)
             return START_NOT_STICKY
+        }
+        if (intent == null || intent.action == ACTION_READY) {
+            val wasReady = readyMode
+            readyMode = true
+            AppLog.i("Runner", "always-ready mode on (pid=${android.os.Process.myPid()})")
+            if (!wasReady) {
+                SummaryEvents.record(this, SummaryEventType.ALWAYS_READY_ON)
+            }
+            handler.removeCallbacks(heartbeat)
+            handler.postDelayed(heartbeat, 60_000)
         }
         foregroundWaiters.forEach { if (foregroundWaiters.remove(it)) it.run() }
         if (intent?.action == ACTION_KEEPALIVE) {
@@ -179,25 +181,32 @@ class JobRunnerService : Service() {
     }
 
     /** False when Android refuses (background start limits, Bluetooth access revoked). */
-    private fun startInForeground(): Boolean = try {
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, getString(R.string.notif_channel_progress), NotificationManager.IMPORTANCE_MIN)
-        )
-        val busy = jobs.isBusy
-        val notif = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_printer)
-            .setContentTitle(getString(if (busy) R.string.status_printing else R.string.ready_notif))
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setSilent(true)
-            .setOngoing(true)
-            .build()
-        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
-        ServiceCompat.startForeground(this, NOTIF_ID, notif, type)
-        inForeground = true
-        true
-    } catch (e: Exception) {
-        AppLog.e("Runner", "foreground refused: ${e.message}")
-        false
+    private fun startInForeground(): Boolean {
+        startForegroundOverrideForTest?.let { override ->
+            val ok = override()
+            if (ok) inForeground = true
+            return ok
+        }
+        return try {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, getString(R.string.notif_channel_progress), NotificationManager.IMPORTANCE_MIN)
+            )
+            val busy = jobs.isBusy
+            val notif = NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_printer)
+                .setContentTitle(getString(if (busy) R.string.status_printing else R.string.ready_notif))
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setSilent(true)
+                .setOngoing(true)
+                .build()
+            val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
+            ServiceCompat.startForeground(this, NOTIF_ID, notif, type)
+            inForeground = true
+            true
+        } catch (e: Exception) {
+            AppLog.e("Runner", "foreground refused: ${e.message}")
+            false
+        }
     }
 }

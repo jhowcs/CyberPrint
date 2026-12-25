@@ -399,8 +399,10 @@ class MainActivity : AppCompatActivity() {
         val previousMac = prefs.printerMac
         prefs.printerMac = row.mac
         prefs.printerName = row.originalName
-        prefs.lastError = null
-        showTestQuestion = false
+        if (PrinterPickerLogic.shouldClearErrorOnSelect(previousMac, row.mac)) {
+            prefs.lastError = null
+            showTestQuestion = false
+        }
         showPrinterPicker = false
         pairedBefore = null
         if (PrinterPickerLogic.shouldDisconnectOnSelect(previousMac, row.mac)) {

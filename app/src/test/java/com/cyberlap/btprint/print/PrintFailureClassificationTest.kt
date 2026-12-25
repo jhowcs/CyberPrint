@@ -64,21 +64,34 @@ class PrintFailureClassificationTest {
             isPrinterStage = false,
         )
 
+        assertEquals(ctx.getString(R.string.err_print_service), msg)
         assertEquals(msg, prefs.lastError)
         assertFalse(prefs.lastErrorIsPrinter)
         assertTrue(SummaryEvents.readNewestFirst(ctx).none { it.type == SummaryEventType.PRINTER_NO_ANSWER })
+
+        // An explicit PrintException messageRes still wins even when isPrinterStage is false.
+        val explicitMsg = PrintFailure.report(
+            ctx = ctx,
+            jobLabel = "Order #1b",
+            e = PrintException(R.string.nothing_to_print),
+            isPrinterStage = false,
+        )
+        assertEquals(ctx.getString(R.string.nothing_to_print), explicitMsg)
+        assertEquals(explicitMsg, prefs.lastError)
+        assertFalse(prefs.lastErrorIsPrinter)
     }
 
     @Test
     fun printerStageConnectionFailureFlagsPrinterErrorAndRecordsResumoEvent() {
         val prefs = Prefs(ctx)
-        PrintFailure.report(
+        val msg = PrintFailure.report(
             ctx = ctx,
             jobLabel = "Order #2",
             e = IOException("bt connect timeout"),
             isPrinterStage = true,
         )
 
+        assertEquals(ctx.getString(R.string.err_printer), msg)
         assertTrue(prefs.lastErrorIsPrinter)
         assertTrue(SummaryEvents.readNewestFirst(ctx).any { it.type == SummaryEventType.PRINTER_NO_ANSWER })
     }

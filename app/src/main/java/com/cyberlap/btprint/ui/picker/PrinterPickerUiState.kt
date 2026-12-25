@@ -24,7 +24,10 @@ data class PrinterPickerUiState(
     val others: List<PickerDeviceRow>,
     /** True when nothing looks like a printer, so all paired devices show immediately. */
     val showOthersByDefault: Boolean,
-)
+) {
+    fun findRow(mac: String): PickerDeviceRow? =
+        (justPaired + printers + others).firstOrNull { it.mac == mac }
+}
 
 /**
  * Builds [PrinterPickerUiState] from bonded devices, selected MAC, and per-MAC custom names.

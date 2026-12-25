@@ -34,8 +34,10 @@ object PrintFailure {
     }
 
     /** System exception texts are English-only, so they go to the event log, not to the user. */
-    fun message(ctx: Context, e: Throwable): String =
-        ctx.getString((e as? PrintException)?.messageRes ?: R.string.err_printer)
+    fun message(ctx: Context, e: Throwable, isPrinterStage: Boolean = true): String {
+        val fallback = if (isPrinterStage) R.string.err_printer else R.string.err_print_service
+        return ctx.getString((e as? PrintException)?.messageRes ?: fallback)
+    }
 
     fun report(
         ctx: Context,
@@ -43,7 +45,7 @@ object PrintFailure {
         e: Throwable,
         isPrinterStage: Boolean = true,
     ): String {
-        val msg = message(ctx, e)
+        val msg = message(ctx, e, isPrinterStage)
         val isPrinterFailure = isPrinterStage && isPrinterUnreachable(e)
         Prefs(ctx).setError(msg, isPrinterFailure = isPrinterFailure)
         if (isPrinterFailure) {

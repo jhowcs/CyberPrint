@@ -73,6 +73,12 @@ class PrinterPickerLogicTest {
         assertTrue(PrinterPickerLogic.shouldDisconnectOnSelect(previousMac = printer.address, newMac = speaker.address))
     }
 
+    @Test fun shouldClearErrorOnlyWhenSwitchingPrinters() {
+        assertTrue(PrinterPickerLogic.shouldClearErrorOnSelect(previousMac = null, newMac = printer.address))
+        assertFalse(PrinterPickerLogic.shouldClearErrorOnSelect(previousMac = printer.address, newMac = printer.address))
+        assertTrue(PrinterPickerLogic.shouldClearErrorOnSelect(previousMac = printer.address, newMac = speaker.address))
+    }
+
     @Test fun displayNameFallsBackForNullAndBlankNames() {
         assertEquals("Unnamed device", PrinterPickerLogic.displayName(null, "Unnamed device"))
         assertEquals("Unnamed device", PrinterPickerLogic.displayName("", "Unnamed device"))

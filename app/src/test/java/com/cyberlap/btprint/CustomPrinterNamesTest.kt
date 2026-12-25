@@ -35,7 +35,7 @@ class CustomPrinterNamesTest {
 
     @Test
     fun blankNameRestoresOriginalBluetoothNameAndSanitizesControlChars() {
-        val withTabs = CustomPrinterNames.withCustomName(emptyMap(), "AA:01", "  Bar\t\nBalcão  ")
+        val withTabs = CustomPrinterNames.withCustomName(emptyMap(), "AA:01", "  Bar\t\nBalcão\u0000\u001B\u007F\u009F  ")
         assertEquals("Bar Balcão", withTabs["AA:01"])
 
         val cleared = CustomPrinterNames.withCustomName(withTabs, "AA:01", "   ")
@@ -43,6 +43,15 @@ class CustomPrinterNamesTest {
 
         val settings = AppSettings(customNames = cleared)
         assertEquals("MPT-II", settings.displayNameFor("AA:01", "MPT-II", "Unnamed"))
+    }
+
+    @Test
+    fun resolveRenameDraftClearsOverrideWhenUnchangedFromOriginalName() {
+        assertEquals("", CustomPrinterNames.resolveRenameDraft("BlueTooth Printer", "BlueTooth Printer"))
+        assertEquals("", CustomPrinterNames.resolveRenameDraft("  BlueTooth Printer  ", "BlueTooth Printer"))
+        assertEquals("", CustomPrinterNames.resolveRenameDraft("   ", "BlueTooth Printer"))
+        assertEquals("Caixa", CustomPrinterNames.resolveRenameDraft("Caixa", "BlueTooth Printer"))
+        assertEquals("Caixa", CustomPrinterNames.resolveRenameDraft("Caixa", null))
     }
 
     @Test

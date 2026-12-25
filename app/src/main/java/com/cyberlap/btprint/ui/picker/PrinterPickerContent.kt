@@ -82,8 +82,22 @@ fun PrinterPickerModal(
     actions: PrinterPickerActions,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var renamingMac by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameDraft by rememberSaveable { mutableStateOf("") }
+
+    fun commitRenameAndClose() {
+        val activeMac = renamingMac ?: return
+        val target = state.findRow(activeMac)
+        val resolved = CustomPrinterNames.resolveRenameDraft(renameDraft, target?.originalName)
+        actions.onRenamePrinter(activeMac, resolved)
+        renamingMac = null
+    }
+
     ModalBottomSheet(
-        onDismissRequest = actions.onDismiss,
+        onDismissRequest = {
+            if (renamingMac != null) commitRenameAndClose()
+            actions.onDismiss()
+        },
         sheetState = sheetState,
         shape = IOrderShapes.bottomSheet,
         containerColor = IOrderTheme.colors.surface,
@@ -94,6 +108,19 @@ fun PrinterPickerModal(
         PrinterPickerContent(
             state = state,
             actions = actions,
+            renamingMac = renamingMac,
+            renameDraft = renameDraft,
+            onToggleRename = { row ->
+                if (renamingMac == row.mac) {
+                    commitRenameAndClose()
+                } else {
+                    if (renamingMac != null) commitRenameAndClose()
+                    renamingMac = row.mac
+                    renameDraft = row.customName ?: row.originalName.orEmpty()
+                }
+            },
+            onDraftChange = { renameDraft = it.take(CustomPrinterNames.MAX_NAME_LENGTH) },
+            onCommitRename = { commitRenameAndClose() },
             modifier = Modifier
                 .navigationBarsPadding()
                 .imePadding(),
@@ -113,36 +140,59 @@ fun PrinterPickerContent(
     initialRenamingMac: String? = null,
     initialOthersExpanded: Boolean = false,
 ) {
-    val colors = IOrderTheme.colors
     var renamingMac by rememberSaveable(initialRenamingMac) { mutableStateOf(initialRenamingMac) }
     var renameDraft by rememberSaveable(initialRenamingMac) {
         mutableStateOf(
             initialRenamingMac?.let { mac ->
-                val target = (state.justPaired + state.printers + state.others).firstOrNull { it.mac == mac }
+                val target = state.findRow(mac)
                 target?.customName ?: target?.originalName.orEmpty()
             }.orEmpty(),
         )
     }
-    var othersExpanded by rememberSaveable(initialOthersExpanded) { mutableStateOf(initialOthersExpanded) }
 
     fun commitRenameAndClose() {
         val activeMac = renamingMac ?: return
-        actions.onRenamePrinter(activeMac, renameDraft)
+        val target = state.findRow(activeMac)
+        val resolved = CustomPrinterNames.resolveRenameDraft(renameDraft, target?.originalName)
+        actions.onRenamePrinter(activeMac, resolved)
         renamingMac = null
     }
 
-    fun toggleRename(row: PickerDeviceRow) {
-        if (renamingMac == row.mac) {
-            commitRenameAndClose()
-        } else {
-            // Save any open draft on another row before switching.
-            if (renamingMac != null) {
+    PrinterPickerContent(
+        state = state,
+        actions = actions,
+        renamingMac = renamingMac,
+        renameDraft = renameDraft,
+        onToggleRename = { row ->
+            if (renamingMac == row.mac) {
                 commitRenameAndClose()
+            } else {
+                if (renamingMac != null) commitRenameAndClose()
+                renamingMac = row.mac
+                renameDraft = row.customName ?: row.originalName.orEmpty()
             }
-            renamingMac = row.mac
-            renameDraft = row.customName ?: row.originalName.orEmpty()
-        }
-    }
+        },
+        onDraftChange = { renameDraft = it.take(CustomPrinterNames.MAX_NAME_LENGTH) },
+        onCommitRename = { commitRenameAndClose() },
+        modifier = modifier,
+        initialOthersExpanded = initialOthersExpanded,
+    )
+}
+
+@Composable
+private fun PrinterPickerContent(
+    state: PrinterPickerUiState,
+    actions: PrinterPickerActions,
+    renamingMac: String?,
+    renameDraft: String,
+    onToggleRename: (PickerDeviceRow) -> Unit,
+    onDraftChange: (String) -> Unit,
+    onCommitRename: () -> Unit,
+    modifier: Modifier = Modifier,
+    initialOthersExpanded: Boolean = false,
+) {
+    val colors = IOrderTheme.colors
+    var othersExpanded by rememberSaveable(initialOthersExpanded) { mutableStateOf(initialOthersExpanded) }
 
     Column(
         modifier = modifier
@@ -167,7 +217,7 @@ fun PrinterPickerContent(
             )
             IconButton(
                 onClick = {
-                    if (renamingMac != null) commitRenameAndClose()
+                    if (renamingMac != null) onCommitRename()
                     actions.onDismiss()
                 },
                 modifier = Modifier.size(IOrderDimens.touchMin),
@@ -215,13 +265,13 @@ fun PrinterPickerContent(
                         row = row,
                         isRenaming = renamingMac == row.mac,
                         draft = if (renamingMac == row.mac) renameDraft else "",
-                        onDraftChange = { renameDraft = it.take(CustomPrinterNames.MAX_NAME_LENGTH) },
+                        onDraftChange = onDraftChange,
                         onSelect = {
-                            if (renamingMac != null) commitRenameAndClose()
+                            if (renamingMac != null) onCommitRename()
                             actions.onSelectPrinter(row)
                         },
-                        onToggleRename = { toggleRename(row) },
-                        onCommitRename = { commitRenameAndClose() },
+                        onToggleRename = { onToggleRename(row) },
+                        onCommitRename = onCommitRename,
                     )
                 }
             }
@@ -236,13 +286,13 @@ fun PrinterPickerContent(
                         row = row,
                         isRenaming = renamingMac == row.mac,
                         draft = if (renamingMac == row.mac) renameDraft else "",
-                        onDraftChange = { renameDraft = it.take(CustomPrinterNames.MAX_NAME_LENGTH) },
+                        onDraftChange = onDraftChange,
                         onSelect = {
-                            if (renamingMac != null) commitRenameAndClose()
+                            if (renamingMac != null) onCommitRename()
                             actions.onSelectPrinter(row)
                         },
-                        onToggleRename = { toggleRename(row) },
-                        onCommitRename = { commitRenameAndClose() },
+                        onToggleRename = { onToggleRename(row) },
+                        onCommitRename = onCommitRename,
                     )
                 }
             }
@@ -254,7 +304,7 @@ fun PrinterPickerContent(
             SecondaryButton(
                 text = stringResource(R.string.ds_action_pair),
                 onClick = {
-                    if (renamingMac != null) commitRenameAndClose()
+                    if (renamingMac != null) onCommitRename()
                     actions.onPairNewPrinter()
                 },
                 leadingIcon = IOrderIcons.Plus,
@@ -275,7 +325,7 @@ fun PrinterPickerContent(
                         OtherDeviceRow(
                             row = row,
                             onClick = {
-                                if (renamingMac != null) commitRenameAndClose()
+                                if (renamingMac != null) onCommitRename()
                                 actions.onSelectPrinter(row)
                             },
                         )
@@ -296,7 +346,7 @@ fun PrinterPickerContent(
                             OtherDeviceRow(
                                 row = row,
                                 onClick = {
-                                    if (renamingMac != null) commitRenameAndClose()
+                                    if (renamingMac != null) onCommitRename()
                                     actions.onSelectPrinter(row)
                                 },
                             )

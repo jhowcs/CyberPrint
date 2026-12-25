@@ -71,4 +71,34 @@ class JobRunnerServiceReadyEventTest {
 
         controller.destroy()
     }
+
+    @Test
+    fun refusedForegroundStartDoesNotRecordAlwaysReadyOrLeaveReadyModeOn() {
+        val controller = Robolectric.buildService(JobRunnerService::class.java).create()
+        val service = controller.get()
+
+        JobRunnerService.startForegroundOverrideForTest = { false }
+        val refusedResult = service.onStartCommand(
+            Intent(ctx, JobRunnerService::class.java).setAction("ready"),
+            0,
+            1,
+        )
+        assertEquals(android.app.Service.START_NOT_STICKY, refusedResult)
+        assertEquals(emptyList<SummaryEventType>(), SummaryEvents.readNewestFirst(ctx).map { it.type })
+
+        // Once foreground succeeds, readyMode transitions from false -> true and records once.
+        JobRunnerService.startForegroundOverrideForTest = null
+        val acceptedResult = service.onStartCommand(
+            Intent(ctx, JobRunnerService::class.java).setAction("ready"),
+            0,
+            2,
+        )
+        assertEquals(android.app.Service.START_STICKY, acceptedResult)
+        assertEquals(
+            listOf(SummaryEventType.ALWAYS_READY_ON),
+            SummaryEvents.readNewestFirst(ctx).map { it.type },
+        )
+
+        controller.destroy()
+    }
 }
