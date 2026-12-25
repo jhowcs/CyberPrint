@@ -3,6 +3,7 @@ package com.cyberlap.btprint
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -40,6 +41,10 @@ import com.cyberlap.btprint.ui.home.HomeUiState
 import com.cyberlap.btprint.ui.home.PrinterCardState
 import com.cyberlap.btprint.ui.home.QuickSettingsDialog
 import com.cyberlap.btprint.ui.home.resolvePrinterCardState
+import com.cyberlap.btprint.ui.picker.PickerDeviceRow
+import com.cyberlap.btprint.ui.picker.PrinterPickerActions
+import com.cyberlap.btprint.ui.picker.PrinterPickerModal
+import com.cyberlap.btprint.ui.picker.buildPrinterPickerUiState
 import com.cyberlap.btprint.ui.theme.IOrderTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,6 +66,8 @@ class MainActivity : AppCompatActivity() {
     private var printServiceEnabled by mutableStateOf<Boolean?>(null)
     private var showTestQuestion by mutableStateOf(false)
     private var showQuickSettings by mutableStateOf(false)
+    private var showPrinterPicker by mutableStateOf(false)
+    private var bondedDevices by mutableStateOf<List<PairedDevice>>(emptyList())
     private var actionInFlight by mutableStateOf(false)
 
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -82,7 +89,10 @@ class MainActivity : AppCompatActivity() {
 
     private val btStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+            val action = intent?.action
+            if (action == BluetoothAdapter.ACTION_STATE_CHANGED ||
+                action == BluetoothDevice.ACTION_BOND_STATE_CHANGED
+            ) {
                 refreshSystemState()
             }
         }
@@ -94,6 +104,7 @@ class MainActivity : AppCompatActivity() {
         pairedBefore = savedInstanceState?.getStringArray(STATE_PAIRED_BEFORE)?.toSet()
         askedPermissionOnce = savedInstanceState?.getBoolean(STATE_ASKED_PERM) == true
         showTestQuestion = savedInstanceState?.getBoolean(STATE_TEST_QUESTION) == true
+        showPrinterPicker = savedInstanceState?.getBoolean(STATE_SHOW_PICKER) == true
 
         settingsStore = SettingsStore.get(this)
         prefs = Prefs(this)
@@ -105,12 +116,6 @@ class MainActivity : AppCompatActivity() {
         refreshSystemState()
         ensurePermission(fromUserTap = false)
 
-        supportFragmentManager.setFragmentResultListener(PrinterPickerSheet.RESULT_CHOSEN, this) { _, _ ->
-            prefs.lastError = null
-            showTestQuestion = false
-            refreshSystemState()
-        }
-
         setContent {
             IOrderTheme {
                 val settings by settingsStore.settings.collectAsState()
@@ -121,12 +126,12 @@ class MainActivity : AppCompatActivity() {
                     printerMac = settings.printerMac,
                     phase = live.phase,
                     connectedMac = live.connectedMac,
-                    hasError = settings.lastError != null,
+                    hasError = settings.lastError != null && settings.lastErrorIsPrinter,
                 )
                 val uiState = HomeUiState(
                     cardState = cardState,
-                    printerName = settings.printerMac?.let {
-                        PrinterPickerLogic.displayName(settings.printerName, getString(R.string.picker_unnamed))
+                    printerName = settings.printerMac?.let { mac ->
+                        settings.displayNameFor(mac, settings.printerName, getString(R.string.picker_unnamed))
                     },
                     printerMac = settings.printerMac,
                     paperMm = settings.paperMm,
@@ -159,6 +164,31 @@ class MainActivity : AppCompatActivity() {
                     ),
                 )
 
+                if (showPrinterPicker) {
+                    val pickerState = buildPrinterPickerUiState(
+                        hasPermission = hasBtPermission,
+                        bluetoothOff = hasBtPermission && !bluetoothEnabled,
+                        devices = bondedDevices,
+                        selectedMac = settings.printerMac,
+                        pairedBefore = pairedBefore,
+                        customNames = settings.customNames,
+                        unnamedLabel = getString(R.string.picker_unnamed),
+                    )
+                    PrinterPickerModal(
+                        state = pickerState,
+                        actions = PrinterPickerActions(
+                            onDismiss = {
+                                showPrinterPicker = false
+                                pairedBefore = null
+                            },
+                            onSelectPrinter = { row -> selectPrinter(row) },
+                            onRenamePrinter = { mac, newName -> prefs.setCustomName(mac, newName) },
+                            onPairNewPrinter = { openBluetoothPairing() },
+                            onRequestPermission = { ensurePermission(fromUserTap = true) },
+                        ),
+                    )
+                }
+
                 if (showQuickSettings) {
                     QuickSettingsDialog(
                         settings = settings,
@@ -187,13 +217,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        // BluetoothAdapter.ACTION_STATE_CHANGED is sent by com.android.bluetooth (BLUETOOTH_UID,
-        // not SYSTEM_UID), so Android 13+ requires RECEIVER_EXPORTED (matches PrinterPickerSheet).
+        // Both Bluetooth broadcasts are sent by com.android.bluetooth (BLUETOOTH_UID,
+        // not SYSTEM_UID), so Android 13+ requires RECEIVER_EXPORTED.
         // btStateReceiver ignores all intent extras and only re-reads live adapter state.
+        val filter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
         ContextCompat.registerReceiver(
             this,
             btStateReceiver,
-            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            filter,
             ContextCompat.RECEIVER_EXPORTED,
         )
     }
@@ -216,12 +250,21 @@ class MainActivity : AppCompatActivity() {
         pairedBefore?.let { outState.putStringArray(STATE_PAIRED_BEFORE, it.toTypedArray()) }
         outState.putBoolean(STATE_ASKED_PERM, askedPermissionOnce)
         outState.putBoolean(STATE_TEST_QUESTION, showTestQuestion)
+        outState.putBoolean(STATE_SHOW_PICKER, showPrinterPicker)
     }
 
+    @SuppressLint("MissingPermission")
     private fun refreshSystemState() {
         hasBtPermission = BtPrinter.hasPermission(this)
         bluetoothEnabled = BtPrinter.adapter(this)?.isEnabled == true
         printServiceEnabled = isPrintServiceEnabledOrNull()
+        bondedDevices = if (hasBtPermission) {
+            BtPrinter.bondedDevices(this).map {
+                PairedDevice(it.name, it.address, runCatching { it.bluetoothClass?.deviceClass }.getOrNull())
+            }
+        } else {
+            emptyList()
+        }
     }
 
     private fun isPrintServiceEnabledOrNull(): Boolean? =
@@ -348,12 +391,23 @@ class MainActivity : AppCompatActivity() {
             ensurePermission(fromUserTap = true)
             return
         }
-        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
-        supportFragmentManager.executePendingTransactions()
-        if (supportFragmentManager.findFragmentByTag(PrinterPickerSheet.TAG) != null) return
-        val before = pairedBefore
+        refreshSystemState()
+        showPrinterPicker = true
+    }
+
+    private fun selectPrinter(row: PickerDeviceRow) {
+        val previousMac = prefs.printerMac
+        prefs.printerMac = row.mac
+        prefs.printerName = row.originalName
+        prefs.lastError = null
+        showTestQuestion = false
+        showPrinterPicker = false
         pairedBefore = null
-        PrinterPickerSheet.newInstance(before).show(supportFragmentManager, PrinterPickerSheet.TAG)
+        if (PrinterPickerLogic.shouldDisconnectOnSelect(previousMac, row.mac)) {
+            val appCtx = applicationContext
+            BtPrinter.disconnectAsync { mac -> Prefs(appCtx).printerMac != mac }
+        }
+        refreshSystemState()
     }
 
     /**
@@ -374,8 +428,11 @@ class MainActivity : AppCompatActivity() {
                     prefs.lastError = null
                     AppLog.i("Main", "reconnect ok")
                 }.onFailure { err ->
-                    prefs.lastError = PrintFailure.message(this@MainActivity, err)
-                    SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                    val isPrinterErr = PrintFailure.isPrinterUnreachable(err)
+                    prefs.setError(PrintFailure.message(this@MainActivity, err), isPrinterFailure = isPrinterErr)
+                    if (isPrinterErr) {
+                        SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                    }
                     AppLog.e("Main", "reconnect failed", err)
                 }
             } finally {
@@ -416,8 +473,11 @@ class MainActivity : AppCompatActivity() {
                     )
                     AppLog.i("Main", "test print done")
                 }.onFailure { err ->
-                    prefs.lastError = PrintFailure.message(this@MainActivity, err)
-                    SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                    val isPrinterErr = PrintFailure.isPrinterUnreachable(err)
+                    prefs.setError(PrintFailure.message(this@MainActivity, err), isPrinterFailure = isPrinterErr)
+                    if (isPrinterErr) {
+                        SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                    }
                     AppLog.e("Main", "test print failed", err)
                 }
             } finally {
@@ -453,5 +513,6 @@ class MainActivity : AppCompatActivity() {
         private const val STATE_PAIRED_BEFORE = "pairedBefore"
         private const val STATE_ASKED_PERM = "askedPerm"
         private const val STATE_TEST_QUESTION = "testQuestion"
+        private const val STATE_SHOW_PICKER = "showPicker"
     }
 }

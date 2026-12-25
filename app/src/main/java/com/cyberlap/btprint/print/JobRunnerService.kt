@@ -42,6 +42,10 @@ class JobRunnerService : Service() {
         private const val KEEPALIVE_MS = 120_000L
         @Volatile private var readyMode = false
 
+        internal fun resetReadyModeForTest() {
+            readyMode = false
+        }
+
         /**
          * Always-ready mode: some ROMs (Tecno/Infinix HiOS, MIUI...) refuse to
          * spawn a third-party print service's process for the system print
@@ -115,9 +119,12 @@ class JobRunnerService : Service() {
         }
         when {
             intent == null || intent.action == ACTION_READY -> {
+                val wasReady = readyMode
                 readyMode = true
                 AppLog.i("Runner", "always-ready mode on (pid=${android.os.Process.myPid()})")
-                SummaryEvents.record(this, SummaryEventType.ALWAYS_READY_ON)
+                if (!wasReady) {
+                    SummaryEvents.record(this, SummaryEventType.ALWAYS_READY_ON)
+                }
                 handler.removeCallbacks(heartbeat)
                 handler.postDelayed(heartbeat, 60_000)
             }
@@ -151,6 +158,7 @@ class JobRunnerService : Service() {
 
     override fun onDestroy() {
         AppLog.i("Runner", "service destroyed (readyMode=$readyMode)")
+        readyMode = false
         handler.removeCallbacks(heartbeat)
         super.onDestroy()
     }

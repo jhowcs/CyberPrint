@@ -87,8 +87,7 @@ class LinkPrintActivity : Activity() {
                 )
             } catch (e: Exception) {
                 AppLog.e("Link", "print failed", e)
-                SummaryEvents.record(app, SummaryEventType.PRINTER_NO_ANSWER)
-                PrintFailure.report(app, app.getString(R.string.app_name), e)
+                PrintFailure.report(app, app.getString(R.string.app_name), e, isPrinterStage = true)
             }
         }
         val accepted = JobRunnerService.enqueue(app, work, close)

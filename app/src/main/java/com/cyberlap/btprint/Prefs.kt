@@ -97,10 +97,41 @@ class Prefs internal constructor(private val store: SettingsStore) {
     /** Last print-service failure, surfaced in MainActivity. */
     var lastError: String?
         get() = current().lastError
-        set(v) = store.enqueueUpdate(
-            { it.copy(lastError = v) },
-            { with(store) { it.setNullableString(SettingsStore.KEY_LAST_ERROR, v) } },
+        set(v) = setError(v, isPrinterFailure = false)
+
+    /** True only when [lastError] came from a printer connection or send failure. */
+    val lastErrorIsPrinter: Boolean
+        get() = current().lastErrorIsPrinter
+
+    fun setError(message: String?, isPrinterFailure: Boolean) {
+        val printerFlag = message != null && isPrinterFailure
+        store.enqueueUpdate(
+            { it.copy(lastError = message, lastErrorIsPrinter = printerFlag) },
+            {
+                with(store) { it.setNullableString(SettingsStore.KEY_LAST_ERROR, message) }
+                it[SettingsStore.KEY_LAST_ERROR_IS_PRINTER] = printerFlag
+            },
         )
+    }
+
+    /** Returns the custom name saved locally for [mac], or null if using the original Bluetooth name. */
+    fun customName(mac: String): String? = current().customNames[mac]
+
+    /** Saves or clears (when blank) the local custom name for [mac] without touching `mac` or `name`. */
+    fun setCustomName(mac: String, name: String?) {
+        store.enqueueUpdate(
+            { it.copy(customNames = CustomPrinterNames.withCustomName(it.customNames, mac, name)) },
+            { prefs ->
+                val current = CustomPrinterNames.decode(prefs[SettingsStore.KEY_CUSTOM_NAMES])
+                val updated = CustomPrinterNames.withCustomName(current, mac, name)
+                if (updated.isEmpty()) {
+                    prefs.remove(SettingsStore.KEY_CUSTOM_NAMES)
+                } else {
+                    prefs[SettingsStore.KEY_CUSTOM_NAMES] = CustomPrinterNames.encode(updated)
+                }
+            },
+        )
+    }
 
     /** 0 = GS v 0 raster (modern), 1 = ESC * bit-image (legacy/compatible). */
     var rasterMode: Int
