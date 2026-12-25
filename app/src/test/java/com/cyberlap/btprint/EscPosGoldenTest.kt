@@ -123,14 +123,13 @@ class EscPosGoldenTest {
             assertArrayEquals(EscPos.alignLeft(), defaultChunks[2])
             assertArrayEquals(EscPos.feed(5), defaultChunks[4])
             assertArrayEquals(EscPos.cut(), defaultChunks[5])
-            // Repeated build with identical settings produces identical bytes
-            assertEquals(sha256(defaultChunks), sha256(pipeline.buildJob(listOf(bmp))))
+            assertEquals(EXPECTED_DEFAULT_SHA256, sha256(defaultChunks))
 
             // Profile 2: Slow mode forces 32-row bands (34 trimmed rows -> 2 raster chunks)
             prefs.slowMode = true
             val slowChunks = pipeline.buildJob(listOf(bmp))
             assertEquals(7, slowChunks.size)
-            assertTrue(sha256(slowChunks) != sha256(defaultChunks))
+            assertEquals(EXPECTED_SLOW_SHA256, sha256(slowChunks))
 
             // Profile 3: ESC * legacy mode + dither + drawer + no cut + no feed
             prefs.slowMode = false
@@ -141,10 +140,20 @@ class EscPosGoldenTest {
             prefs.feedLines = 0
             val legacyChunks = pipeline.buildJob(listOf(bmp))
             assertArrayEquals(EscPos.openDrawer(), legacyChunks.last())
-            assertEquals(sha256(legacyChunks), sha256(pipeline.buildJob(listOf(bmp))))
+            assertEquals(EXPECTED_LEGACY_SHA256, sha256(legacyChunks))
         } finally {
             bmp.recycle()
             scope.cancel()
         }
+    }
+
+    companion object {
+        // Pinned SHA-256 digests generated from the unmodified v1.0.0 (bd25e1f) printing pipeline.
+        private const val EXPECTED_DEFAULT_SHA256 =
+            "8c65f2d51ad145e7d177074a027c15fb64699662240b4732e7960ecbf4d223d9"
+        private const val EXPECTED_SLOW_SHA256 =
+            "feb9adf7040acee2a45e23b4ad5345c95ae31526c5cdb8dbdbbf0f23cd5c017b"
+        private const val EXPECTED_LEGACY_SHA256 =
+            "4c37baace3e35e6339521522014589a98639440b4279fcc4941c5cc9c1dff4a1"
     }
 }
