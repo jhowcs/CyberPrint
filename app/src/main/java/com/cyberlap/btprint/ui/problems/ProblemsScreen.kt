@@ -1,6 +1,8 @@
 package com.cyberlap.btprint.ui.problems
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -156,6 +158,7 @@ private fun ProblemAccordionItem(
     val reducedMotion = rememberReducedMotion()
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "problemChevronRotation",
     )
     val stateDesc = stringResource(if (expanded) R.string.state_expanded else R.string.state_collapsed)

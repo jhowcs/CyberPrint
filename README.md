@@ -16,6 +16,7 @@ Distributed as a direct download (`iorder-print.apk`), not through Google Play. 
 3. Select **58 mm** or **80 mm** and tap **Test print**.
 4. If the test print looks too light, clipped, or stops halfway, open **Printing problems?** (or **All settings** for the full list).
 5. On phones that stop background apps, keep **Always ready** on and open **Battery** to allow unrestricted background use.
+6. If something goes wrong, open **Log for support** and tap **Share log** to send the full diagnostic log to support (without any custom printer nicknames or receipt contents).
 
 ## Building
 
