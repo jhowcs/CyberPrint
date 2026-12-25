@@ -50,6 +50,7 @@ object AppLog {
         } catch (_: Exception) {}
     }
 
+    @Synchronized
     fun read(ctx: Context, maxChars: Int = 120_000): String {
         val f = file(ctx)
         val old = File(f.parentFile, "iorder-print.log.1")
@@ -57,6 +58,7 @@ object AppLog {
         return if (text.length > maxChars) text.takeLast(maxChars) else text
     }
 
+    @Synchronized
     fun clear(ctx: Context) {
         val f = file(ctx)
         File(f.parentFile, "iorder-print.log.1").delete()

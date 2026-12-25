@@ -38,6 +38,8 @@ import com.cyberlap.btprint.print.PrintFailure
 import com.cyberlap.btprint.print.PrintPipeline
 import com.cyberlap.btprint.text.TestReceipt
 import com.cyberlap.btprint.text.TextRenderer
+import com.cyberlap.btprint.ui.androidprint.AndroidPrintActions
+import com.cyberlap.btprint.ui.androidprint.AndroidPrintScreen
 import com.cyberlap.btprint.ui.home.HomeActions
 import com.cyberlap.btprint.ui.home.HomeScreen
 import com.cyberlap.btprint.ui.home.HomeUiState
@@ -179,7 +181,7 @@ class MainActivity : AppCompatActivity() {
                             onSelectPaperMm = { mm -> prefs.paperMm = mm },
                             onToggleAlwaysReady = { enabled -> toggleAlwaysReady(enabled) },
                             onOpenBattery = { openBatteryHelp() },
-                            onOpenAndroidPrinting = { openAndroidPrintSettings() },
+                            onOpenAndroidPrinting = { pushRoute(MainRoute.AndroidPrint) },
                             onOpenProblems = { pushRoute(MainRoute.Problems) },
                             onOpenAllSettings = { pushRoute(MainRoute.AllSettings) },
                             onOpenLog = { startActivity(Intent(this, LogActivity::class.java)) },
@@ -218,6 +220,14 @@ class MainActivity : AppCompatActivity() {
                             onSetRasterMode = { prefs.rasterMode = it },
                             onSetSingleRaster = { prefs.singleRaster = it },
                             onTestPrint = { printTestReceipt() },
+                        ),
+                    )
+                    MainRoute.AndroidPrint -> AndroidPrintScreen(
+                        printServiceEnabled = printServiceEnabled,
+                        actions = AndroidPrintActions(
+                            onBack = { popRoute() },
+                            onOpenAndroidPrintSettings = { openAndroidPrintSettings() },
+                            onOpenAllSettings = { pushRoute(MainRoute.AllSettings) },
                         ),
                     )
                 }
@@ -573,6 +583,7 @@ class MainActivity : AppCompatActivity() {
 
     private enum class MainRoute {
         Home,
+        AndroidPrint,
         Problems,
         AllSettings,
     }
