@@ -34,7 +34,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cyberlap.btprint.R
 import com.cyberlap.btprint.ui.components.IOrderCard
@@ -397,8 +396,6 @@ private fun PrinterStatusCard(
                         text = state.printerName ?: state.printerMac,
                         style = IOrderTheme.typography.rowTitle,
                         color = colors.text,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = state.printerMac,

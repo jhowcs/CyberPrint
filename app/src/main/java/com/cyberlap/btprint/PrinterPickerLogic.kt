@@ -39,6 +39,10 @@ object PrinterPickerLogic {
     fun shouldDisconnectOnSelect(previousMac: String?, newMac: String): Boolean =
         previousMac != null && previousMac != newMac
 
+    /** Clear a saved error only when switching to a different printer, not when re-tapping the active one. */
+    fun shouldClearErrorOnSelect(previousMac: String?, newMac: String): Boolean =
+        previousMac != newMac
+
     fun displayName(name: String?, unnamedLabel: String): String =
         name?.takeIf { it.isNotBlank() } ?: unnamedLabel
 }

@@ -10,6 +10,8 @@ import androidx.core.app.NotificationCompat
 import com.cyberlap.btprint.MainActivity
 import com.cyberlap.btprint.Prefs
 import com.cyberlap.btprint.R
+import com.cyberlap.btprint.SummaryEventType
+import com.cyberlap.btprint.SummaryEvents
 import java.io.IOException
 
 /** A failure whose message is a translated string resource. */
@@ -19,13 +21,36 @@ class PrintException(val messageRes: Int) : IOException("print failure")
 object PrintFailure {
     private const val CHANNEL = "print_errors"
 
-    /** System exception texts are English-only, so they go to the event log, not to the user. */
-    fun message(ctx: Context, e: Throwable): String =
-        ctx.getString((e as? PrintException)?.messageRes ?: R.string.err_printer)
+    /**
+     * True only when [e] represents a Bluetooth connection or send failure to the printer.
+     * Non-printer errors (missing permission, Bluetooth off, no printer selected, empty/corrupt
+     * document, or print-service failures) return false so Início does not falsely show
+     * "The printer isn't responding" and Resumo does not log a false no-answer event.
+     */
+    fun isPrinterUnreachable(e: Throwable): Boolean = when (e) {
+        is PrintException -> e.messageRes == R.string.err_printer || e.messageRes == R.string.err_check_paper
+        is IOException -> true
+        else -> false
+    }
 
-    fun report(ctx: Context, jobLabel: CharSequence, e: Throwable): String {
-        val msg = message(ctx, e)
-        Prefs(ctx).lastError = msg
+    /** System exception texts are English-only, so they go to the event log, not to the user. */
+    fun message(ctx: Context, e: Throwable, isPrinterStage: Boolean = true): String {
+        val fallback = if (isPrinterStage) R.string.err_printer else R.string.err_print_service
+        return ctx.getString((e as? PrintException)?.messageRes ?: fallback)
+    }
+
+    fun report(
+        ctx: Context,
+        jobLabel: CharSequence,
+        e: Throwable,
+        isPrinterStage: Boolean = true,
+    ): String {
+        val msg = message(ctx, e, isPrinterStage)
+        val isPrinterFailure = isPrinterStage && isPrinterUnreachable(e)
+        Prefs(ctx).setError(msg, isPrinterFailure = isPrinterFailure)
+        if (isPrinterFailure) {
+            SummaryEvents.record(ctx, SummaryEventType.PRINTER_NO_ANSWER)
+        }
         notify(ctx, jobLabel, msg)
         return msg
     }

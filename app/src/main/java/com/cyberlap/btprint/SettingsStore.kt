@@ -53,9 +53,16 @@ data class AppSettings(
     val keepConnection: Boolean = true,
     val singleRaster: Boolean = true,
     val lastError: String? = null,
+    val lastErrorIsPrinter: Boolean = false,
     val rasterMode: Int = 0,
+    val customNames: Map<String, String> = emptyMap(),
 ) {
     val dots: Int get() = Prefs.dotsFor(paperMm)
+
+    /** Returns the custom name saved for [mac], falling back to the original Bluetooth name. */
+    fun displayNameFor(mac: String, originalName: String?, unnamedLabel: String): String =
+        customNames[mac]?.takeIf { it.isNotBlank() }
+            ?: PrinterPickerLogic.displayName(originalName, unnamedLabel)
 }
 
 /**
@@ -268,14 +275,34 @@ class SettingsStore internal constructor(
         { it[KEY_SINGLE_RASTER] = value },
     )
 
-    suspend fun setLastError(value: String?) = suspendUpdate(
-        { it.copy(lastError = value) },
-        { it.setNullableString(KEY_LAST_ERROR, value) },
-    )
+    suspend fun setLastError(value: String?, isPrinterFailure: Boolean = false) {
+        val printerFlag = value != null && isPrinterFailure
+        suspendUpdate(
+            { it.copy(lastError = value, lastErrorIsPrinter = printerFlag) },
+            {
+                it.setNullableString(KEY_LAST_ERROR, value)
+                it[KEY_LAST_ERROR_IS_PRINTER] = printerFlag
+            },
+        )
+    }
 
     suspend fun setRasterMode(value: Int) = suspendUpdate(
         { it.copy(rasterMode = value) },
         { it[KEY_RASTER] = value },
+    )
+
+    /** Saves or clears (when blank) the local custom name for [mac] without touching `mac` or `name`. */
+    suspend fun setCustomName(mac: String, customName: String?) = suspendUpdate(
+        { it.copy(customNames = CustomPrinterNames.withCustomName(it.customNames, mac, customName)) },
+        { prefs ->
+            val current = CustomPrinterNames.decode(prefs[KEY_CUSTOM_NAMES])
+            val updated = CustomPrinterNames.withCustomName(current, mac, customName)
+            if (updated.isEmpty()) {
+                prefs.remove(KEY_CUSTOM_NAMES)
+            } else {
+                prefs[KEY_CUSTOM_NAMES] = CustomPrinterNames.encode(updated)
+            }
+        },
     )
 
     internal fun MutablePreferences.setNullableString(key: Preferences.Key<String>, value: String?) {
@@ -297,7 +324,9 @@ class SettingsStore internal constructor(
         keepConnection = p[KEY_KEEP_CONN] ?: true,
         singleRaster = p[KEY_SINGLE_RASTER] ?: true,
         lastError = p[KEY_LAST_ERROR],
+        lastErrorIsPrinter = (p[KEY_LAST_ERROR] != null) && (p[KEY_LAST_ERROR_IS_PRINTER] ?: false),
         rasterMode = p[KEY_RASTER] ?: 0,
+        customNames = CustomPrinterNames.decode(p[KEY_CUSTOM_NAMES]),
     )
 
     companion object {
@@ -329,7 +358,9 @@ class SettingsStore internal constructor(
         internal val KEY_KEEP_CONN = booleanPreferencesKey("keepConn")
         internal val KEY_SINGLE_RASTER = booleanPreferencesKey("singleRaster")
         internal val KEY_LAST_ERROR = stringPreferencesKey("lastError")
+        internal val KEY_LAST_ERROR_IS_PRINTER = booleanPreferencesKey("lastErrorIsPrinter")
         internal val KEY_RASTER = intPreferencesKey("raster")
+        internal val KEY_CUSTOM_NAMES = stringPreferencesKey("printer_custom_names")
 
         @Volatile
         private var instance: SettingsStore? = null

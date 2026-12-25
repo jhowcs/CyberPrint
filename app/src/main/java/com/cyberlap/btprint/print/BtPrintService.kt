@@ -15,8 +15,6 @@ import android.printservice.PrinterDiscoverySession
 import com.cyberlap.btprint.AppLog
 import com.cyberlap.btprint.Prefs
 import com.cyberlap.btprint.R
-import com.cyberlap.btprint.SummaryEventType
-import com.cyberlap.btprint.SummaryEvents
 import com.cyberlap.btprint.bt.BtPrinter
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -183,6 +181,7 @@ class BtPrintService : PrintService() {
         val work = Runnable {
             running[key] = Thread.currentThread()
             var tmp: File? = null
+            var sending = false
             try {
                 val pipeline = PrintPipeline(appCtx)
                 tmp = ParcelFileDescriptor.AutoCloseInputStream(pfd).use { pipeline.copyToTemp(it, "job_$key.pdf") }
@@ -193,6 +192,7 @@ class BtPrintService : PrintService() {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val chunks = pipeline.buildJob(pages)
                 pages.forEach { it.recycle() }
+                sending = true
                 pipeline.send(chunks, mac)
                 Prefs(appCtx).lastError = null
                 AppLog.i(TAG, "job $key complete")
@@ -201,8 +201,7 @@ class BtPrintService : PrintService() {
                 AppLog.i(TAG, "job $key cancelled")
             } catch (e: Exception) {
                 AppLog.e(TAG, "job $key failed", e)
-                SummaryEvents.record(appCtx, SummaryEventType.PRINTER_NO_ANSWER)
-                val msg = PrintFailure.report(appCtx, jobLabel, e)
+                val msg = PrintFailure.report(appCtx, jobLabel, e, isPrinterStage = sending)
                 main.post { runCatching { if (!printJob.isCancelled) printJob.fail(msg) } }
             } finally {
                 running.remove(key)
