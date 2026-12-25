@@ -15,6 +15,8 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.cyberlap.btprint.AppLog
 import com.cyberlap.btprint.R
+import com.cyberlap.btprint.SummaryEventType
+import com.cyberlap.btprint.SummaryEvents
 import com.cyberlap.btprint.print.PrintException
 import java.io.IOException
 import java.util.UUID
@@ -22,6 +24,12 @@ import java.util.concurrent.Executors
 
 /** Raw SPP (RFCOMM) transport to a Bluetooth ESC/POS printer. */
 class BtPrinter(private val ctx: Context) {
+
+    /** Result of a Bluetooth print or reconnect operation for Resumo event reporting. */
+    data class PrintOutcome(
+        val reusedConnection: Boolean,
+        val connectDurationMs: Long,
+    )
 
     companion object {
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
@@ -49,7 +57,7 @@ class BtPrinter(private val ctx: Context) {
         }
         private var pendingIdle: Runnable? = null
 
-        private class HeldSocket(val socket: BluetoothSocket) {
+        private class HeldSocket(val mac: String, val socket: BluetoothSocket) {
             @Volatile var alive = true
             // Mirrors what the printer sends back and, more importantly, notices
             // a remote hang-up (read returns -1 / throws) before the next job
@@ -65,6 +73,9 @@ class BtPrinter(private val ctx: Context) {
                 } catch (_: Exception) {}
                 if (alive) AppLog.i("BT", "printer closed the link")
                 alive = false
+                if (PrinterLiveStateHolder.state.value.connectedMac == mac) {
+                    PrinterLiveStateHolder.setConnectedMac(null)
+                }
             }, "iorderprint-bt-reader").apply { isDaemon = true; start() }
 
             fun isHealthy(): Boolean = alive && socket.isConnected
@@ -72,6 +83,9 @@ class BtPrinter(private val ctx: Context) {
             fun close() {
                 alive = false
                 try { socket.close() } catch (_: Exception) {}
+                if (PrinterLiveStateHolder.state.value.connectedMac == mac) {
+                    PrinterLiveStateHolder.setConnectedMac(null)
+                }
             }
         }
 
@@ -101,6 +115,9 @@ class BtPrinter(private val ctx: Context) {
             }
         }
 
+        /** Returns the MAC currently connected over a healthy RFCOMM link, or null. */
+        fun connectedMac(): String? = pool.healthyHeldMac()
+
         /**
          * Asynchronously drops the cached connection off the main thread when [shouldClose]
          * returns true for the held printer's MAC under the lock. Never blocks the caller.
@@ -112,7 +129,40 @@ class BtPrinter(private val ctx: Context) {
                     if (close) cancelPendingIdle()
                     close
                 }
+                PrinterLiveStateHolder.setConnectedMac(pool.healthyHeldMac())
             }
+        }
+    }
+
+    /**
+     * Opens or verifies the Bluetooth connection to [mac] without sending any bytes.
+     * Used by "Try again" so recovering from an error never reprints an order.
+     */
+    @SuppressLint("MissingPermission")
+    @Throws(IOException::class)
+    fun reconnect(mac: String, keepOpen: Boolean = true): PrintOutcome {
+        if (!hasPermission(ctx)) throw PrintException(R.string.need_permission)
+        val adapter = adapter(ctx) ?: throw PrintException(R.string.err_no_bluetooth)
+        if (!adapter.isEnabled) throw PrintException(R.string.err_bluetooth_off)
+        try { adapter.cancelDiscovery() } catch (_: Exception) {}
+
+        var connectDurationMs = 0L
+        try {
+            val reused = pool.connectOnly(
+                mac = mac,
+                keepOpen = keepOpen,
+                connect = {
+                    val t0 = System.currentTimeMillis()
+                    val held = connectHeld(adapter, mac)
+                    connectDurationMs = System.currentTimeMillis() - t0
+                    held
+                },
+                cancelPendingIdle = { cancelPendingIdle() },
+                scheduleIdle = { gen -> scheduleIdle(gen) },
+            )
+            return PrintOutcome(reusedConnection = reused, connectDurationMs = connectDurationMs)
+        } finally {
+            PrinterLiveStateHolder.update(PrinterPhase.Idle, pool.healthyHeldMac())
         }
     }
 
@@ -124,7 +174,13 @@ class BtPrinter(private val ctx: Context) {
      */
     @SuppressLint("MissingPermission")
     @Throws(IOException::class)
-    fun print(mac: String, chunks: List<ByteArray>, interChunkDelayMs: Long = 0, pace: Boolean = false, keepOpen: Boolean = true) {
+    fun print(
+        mac: String,
+        chunks: List<ByteArray>,
+        interChunkDelayMs: Long = 0,
+        pace: Boolean = false,
+        keepOpen: Boolean = true,
+    ): PrintOutcome {
         if (!hasPermission(ctx)) throw PrintException(R.string.need_permission)
         val adapter = adapter(ctx) ?: throw PrintException(R.string.err_no_bluetooth)
         if (!adapter.isEnabled) throw PrintException(R.string.err_bluetooth_off)
@@ -132,24 +188,39 @@ class BtPrinter(private val ctx: Context) {
 
         val totalBytes = chunks.sumOf { it.size }
         val slowMode = interChunkDelayMs > 0
+        var connectDurationMs = 0L
 
-        pool.runJob(
-            mac = mac,
-            totalBytes = totalBytes,
-            slowMode = slowMode,
-            keepOpen = keepOpen,
-            connect = { connectHeld(adapter, mac) },
-            write = { link, written -> send(link.socket, chunks, interChunkDelayMs, pace, written) },
-            onWriteFailure = { AppLog.e("BT", "write failed (${it.message})") },
-            cancelPendingIdle = { cancelPendingIdle() },
-            scheduleIdle = { gen -> scheduleIdle(gen) },
-            scheduleDrainClose = { gen -> drainCloseAsync(gen, "cancelled") },
-        )
+        try {
+            val reused = pool.runJob(
+                mac = mac,
+                totalBytes = totalBytes,
+                slowMode = slowMode,
+                keepOpen = keepOpen,
+                connect = {
+                    val t0 = System.currentTimeMillis()
+                    val held = connectHeld(adapter, mac)
+                    connectDurationMs = System.currentTimeMillis() - t0
+                    held
+                },
+                write = { link, written ->
+                    PrinterLiveStateHolder.setPhase(PrinterPhase.Printing)
+                    send(link.socket, chunks, interChunkDelayMs, pace, written)
+                },
+                onWriteFailure = { AppLog.e("BT", "write failed (${it.message})") },
+                cancelPendingIdle = { cancelPendingIdle() },
+                scheduleIdle = { gen -> scheduleIdle(gen) },
+                scheduleDrainClose = { gen -> drainCloseAsync(gen, "cancelled") },
+            )
+            return PrintOutcome(reusedConnection = reused, connectDurationMs = connectDurationMs)
+        } finally {
+            PrinterLiveStateHolder.update(PrinterPhase.Idle, pool.healthyHeldMac())
+        }
     }
 
     @SuppressLint("MissingPermission")
     @Throws(IOException::class)
     private fun connectHeld(adapter: BluetoothAdapter, mac: String): HeldSocket {
+        PrinterLiveStateHolder.setPhase(PrinterPhase.Connecting)
         val device = adapter.getRemoteDevice(mac)
         AppLog.i("BT", "connecting to $mac")
         val t0 = System.currentTimeMillis()
@@ -161,7 +232,8 @@ class BtPrinter(private val ctx: Context) {
             try { connect(device) } catch (_: IOException) { throw first }
         }
         AppLog.i("BT", "connected in ${System.currentTimeMillis() - t0}ms")
-        return HeldSocket(socket)
+        PrinterLiveStateHolder.setConnectedMac(mac)
+        return HeldSocket(mac, socket)
     }
 
     @Throws(IOException::class)
@@ -214,6 +286,9 @@ class BtPrinter(private val ctx: Context) {
                 s = make()
                 s.connect()
                 AppLog.i("BT", "socket method #${i + 1} ok")
+                if (i > 0) {
+                    SummaryEvents.record(ctx, SummaryEventType.FIRST_CONNECT_FAILED)
+                }
                 return s
             } catch (e: Exception) {
                 AppLog.e("BT", "socket method #${i + 1} failed: ${e.message}")

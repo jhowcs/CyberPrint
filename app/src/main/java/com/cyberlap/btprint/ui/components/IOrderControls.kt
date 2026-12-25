@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -167,6 +168,7 @@ fun IOrderNavRow(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = IOrderTheme.colors
+    val stackTrailing = trailing != null && LocalDensity.current.fontScale >= 1.5f
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -190,8 +192,12 @@ fun IOrderNavRow(
                     color = colors.textMuted,
                 )
             }
+            if (stackTrailing) {
+                Spacer(Modifier.height(8.dp))
+                trailing()
+            }
         }
-        if (trailing != null) {
+        if (trailing != null && !stackTrailing) {
             trailing()
         }
         Icon(

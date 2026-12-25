@@ -74,23 +74,24 @@ class PrintPipeline(
     }
 
     @Throws(IOException::class)
-    fun send(chunks: List<ByteArray>, macOverride: String? = null) {
+    fun send(chunks: List<ByteArray>, macOverride: String? = null): BtPrinter.PrintOutcome {
         val mac = macOverride ?: prefs.printerMac ?: throw PrintException(R.string.no_printer)
         // Pacing is opt-in (slow mode): device logs proved link timing is not
         // what loses job tails, so full-speed transfer is the default.
         val pace = prefs.slowMode
         AppLog.i("Pipeline", "send -> $mac chunks=${chunks.size} bytes=${chunks.sumOf { it.size }} pace=$pace slow=${prefs.slowMode} keepOpen=${prefs.keepConnection} single=${prefs.singleRaster}")
-        BtPrinter(ctx).print(mac, chunks, if (prefs.slowMode) 25 else 0, pace, prefs.keepConnection)
+        val outcome = BtPrinter(ctx).print(mac, chunks, if (prefs.slowMode) 25 else 0, pace, prefs.keepConnection)
         AppLog.i("Pipeline", "send complete")
+        return outcome
     }
 
     /** Convenience: fit arbitrary bitmaps to paper width, build and send. */
     @Throws(IOException::class)
-    fun printBitmaps(src: List<Bitmap>, dots: Int = prefs.dots, macOverride: String? = null) {
+    fun printBitmaps(src: List<Bitmap>, dots: Int = prefs.dots, macOverride: String? = null): BtPrinter.PrintOutcome {
         if (src.isEmpty()) throw PrintException(R.string.nothing_to_print)
         val sized = src.map { ImageUtils.fitToWidth(it, dots) }
         try {
-            send(buildJob(sized), macOverride)
+            return send(buildJob(sized), macOverride)
         } finally {
             sized.forEach { if (!src.contains(it)) it.recycle() }
         }

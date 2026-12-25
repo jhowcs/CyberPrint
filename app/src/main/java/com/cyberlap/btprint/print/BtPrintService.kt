@@ -15,6 +15,8 @@ import android.printservice.PrinterDiscoverySession
 import com.cyberlap.btprint.AppLog
 import com.cyberlap.btprint.Prefs
 import com.cyberlap.btprint.R
+import com.cyberlap.btprint.SummaryEventType
+import com.cyberlap.btprint.SummaryEvents
 import com.cyberlap.btprint.bt.BtPrinter
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -199,6 +201,7 @@ class BtPrintService : PrintService() {
                 AppLog.i(TAG, "job $key cancelled")
             } catch (e: Exception) {
                 AppLog.e(TAG, "job $key failed", e)
+                SummaryEvents.record(appCtx, SummaryEventType.PRINTER_NO_ANSWER)
                 val msg = PrintFailure.report(appCtx, jobLabel, e)
                 main.post { runCatching { if (!printJob.isCancelled) printJob.fail(msg) } }
             } finally {

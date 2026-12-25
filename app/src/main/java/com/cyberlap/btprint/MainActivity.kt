@@ -2,23 +2,45 @@ package com.cyberlap.btprint
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.print.PrintManager
 import android.provider.Settings
-import android.view.View
 import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.isVisible
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.cyberlap.btprint.bt.BtPrinter
-import com.cyberlap.btprint.databinding.ActivityMainBinding
+import com.cyberlap.btprint.bt.PrinterLiveStateHolder
+import com.cyberlap.btprint.print.BtPrintService
 import com.cyberlap.btprint.print.JobRunnerService
 import com.cyberlap.btprint.print.PrintFailure
 import com.cyberlap.btprint.print.PrintPipeline
 import com.cyberlap.btprint.text.TestReceipt
 import com.cyberlap.btprint.text.TextRenderer
+import com.cyberlap.btprint.ui.home.HomeActions
+import com.cyberlap.btprint.ui.home.HomeScreen
+import com.cyberlap.btprint.ui.home.HomeUiState
+import com.cyberlap.btprint.ui.home.PrinterCardState
+import com.cyberlap.btprint.ui.home.QuickSettingsDialog
+import com.cyberlap.btprint.ui.home.resolvePrinterCardState
+import com.cyberlap.btprint.ui.theme.IOrderTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,82 +50,287 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var b: ActivityMainBinding
     private lateinit var prefs: Prefs
+    private lateinit var settingsStore: SettingsStore
     private var batteryAfterPermission = false
     private var pairedBefore: Set<String>? = null
+    private var askedPermissionOnce = false
 
-    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        // Only Bluetooth is required; refusing notifications is not an error here.
-        if (!BtPrinter.hasPermission(this)) Toast.makeText(this, R.string.need_permission, Toast.LENGTH_LONG).show()
-        else if (batteryAfterPermission && prefs.alwaysReady) requestBatteryExemption()
+    private var hasBtPermission by mutableStateOf(true)
+    private var bluetoothEnabled by mutableStateOf(true)
+    private var printServiceEnabled by mutableStateOf<Boolean?>(null)
+    private var showTestQuestion by mutableStateOf(false)
+    private var showQuickSettings by mutableStateOf(false)
+
+    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshSystemState()
+        if (!BtPrinter.hasPermission(this)) {
+            Toast.makeText(this, R.string.need_permission, Toast.LENGTH_LONG).show()
+        } else {
+            if (prefs.alwaysReady) {
+                JobRunnerService.startReady(this)
+                if (batteryAfterPermission) requestBatteryExemption()
+            }
+        }
         batteryAfterPermission = false
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        b = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(b.root)
-        b.version.text = getString(R.string.version_label, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
-        pairedBefore = savedInstanceState?.getStringArray(STATE_PAIRED_BEFORE)?.toSet()
-        prefs = Prefs(this)
-        AppLog.init(this)
-        AppLog.i("Main", "opened; printer=${prefs.printerMac} paper=${prefs.paperMm} raster=${prefs.rasterMode} slow=${prefs.slowMode} feed=${prefs.feedLines} cut=${prefs.autoCut}")
-        ensurePermission()
-        bindSettings()
-        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
-        AppLog.i("Main", "batteryOptIgnored=${pm.isIgnoringBatteryOptimizations(packageName)} alwaysReady=${prefs.alwaysReady} device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE}")
+    private val btEnableLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshSystemState()
+    }
 
-        b.btnChoose.setOnClickListener { choosePrinter() }
-        supportFragmentManager.setFragmentResultListener(PrinterPickerSheet.RESULT_CHOSEN, this) { _, _ ->
-            prefs.lastError = null
-            refreshPrinterLabel()
-            b.status.setText(R.string.status_chosen)
-        }
-        b.btnPair.setOnClickListener {
-            pairedBefore = PrinterPickerSheet.snapshotPairedBefore(this)
-            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-        }
-        b.btnEnableService.setOnClickListener {
-            try { startActivity(Intent(Settings.ACTION_PRINT_SETTINGS)) }
-            catch (_: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
-        }
-        b.btnLog.setOnClickListener { startActivity(Intent(this, LogActivity::class.java)) }
-        b.btnAutoStart.setOnClickListener {
-            Toast.makeText(this, R.string.autostart_hint, Toast.LENGTH_LONG).show()
-            val opened = AutoStart.open(this)
-            if (!opened) Toast.makeText(this, R.string.autostart_fallback, Toast.LENGTH_LONG).show()
-            requestBatteryExemption()
-        }
-        b.btnTest.setOnClickListener { printTestReceipt() }
-        b.btnAdvanced.setOnClickListener {
-            val show = b.advanced.visibility != View.VISIBLE
-            b.advanced.visibility = if (show) View.VISIBLE else View.GONE
-            b.btnAdvanced.setText(if (show) R.string.advanced_hide else R.string.advanced_show)
+    private val btStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                refreshSystemState()
+            }
         }
     }
 
-    private fun ensurePermission() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        pairedBefore = savedInstanceState?.getStringArray(STATE_PAIRED_BEFORE)?.toSet()
+        askedPermissionOnce = savedInstanceState?.getBoolean(STATE_ASKED_PERM) == true
+        showTestQuestion = savedInstanceState?.getBoolean(STATE_TEST_QUESTION) == true
+
+        settingsStore = SettingsStore.get(this)
+        prefs = Prefs(this)
+        AppLog.init(this)
+        AppLog.i("Main", "opened; printer=${prefs.printerMac} paper=${prefs.paperMm} raster=${prefs.rasterMode} slow=${prefs.slowMode} feed=${prefs.feedLines} cut=${prefs.autoCut}")
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        AppLog.i("Main", "batteryOptIgnored=${pm.isIgnoringBatteryOptimizations(packageName)} alwaysReady=${prefs.alwaysReady} device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE}")
+
+        refreshSystemState()
+        ensurePermission(fromUserTap = false)
+
+        supportFragmentManager.setFragmentResultListener(PrinterPickerSheet.RESULT_CHOSEN, this) { _, _ ->
+            prefs.lastError = null
+            showTestQuestion = false
+            refreshSystemState()
+        }
+
+        setContent {
+            IOrderTheme {
+                val settings by settingsStore.settings.collectAsState()
+                val live by PrinterLiveStateHolder.state.collectAsState()
+                val cardState = resolvePrinterCardState(
+                    hasPermission = hasBtPermission,
+                    bluetoothEnabled = bluetoothEnabled,
+                    printerMac = settings.printerMac,
+                    phase = live.phase,
+                    connectedMac = live.connectedMac,
+                    hasError = settings.lastError != null,
+                )
+                val uiState = HomeUiState(
+                    cardState = cardState,
+                    printerName = settings.printerMac?.let {
+                        PrinterPickerLogic.displayName(settings.printerName, getString(R.string.picker_unnamed))
+                    },
+                    printerMac = settings.printerMac,
+                    paperMm = settings.paperMm,
+                    alwaysReady = settings.alwaysReady,
+                    printServiceEnabled = printServiceEnabled,
+                    showTestQuestion = showTestQuestion,
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                )
+
+                HomeScreen(
+                    state = uiState,
+                    actions = HomeActions(
+                        onPrimaryAction = { handlePrimaryAction(cardState) },
+                        onChangePrinter = { choosePrinter() },
+                        onPairNewPrinter = { openBluetoothPairing() },
+                        onTestQuestionYes = { showTestQuestion = false },
+                        onTestQuestionNo = {
+                            showTestQuestion = false
+                            showQuickSettings = true
+                        },
+                        onSelectPaperMm = { mm -> prefs.paperMm = mm },
+                        onToggleAlwaysReady = { enabled -> toggleAlwaysReady(enabled) },
+                        onOpenBattery = { openBatteryHelp() },
+                        onOpenAndroidPrinting = { openAndroidPrintSettings() },
+                        onOpenProblems = { showQuickSettings = true },
+                        onOpenAllSettings = { showQuickSettings = true },
+                        onOpenLog = { startActivity(Intent(this, LogActivity::class.java)) },
+                    ),
+                )
+
+                if (showQuickSettings) {
+                    QuickSettingsDialog(
+                        settings = settings,
+                        onSetDarkness = { prefs.darkness = it },
+                        onSetMargin = { prefs.marginDots = it },
+                        onSetFeed = { prefs.feedLines = it },
+                        onSetDither = { prefs.dither = it },
+                        onSetAutoCut = { prefs.autoCut = it },
+                        onSetCashDrawer = { prefs.cashDrawer = it },
+                        onSetSlowMode = { prefs.slowMode = it },
+                        onSetKeepConnection = { keep ->
+                            prefs.keepConnection = keep
+                            if (!keep) {
+                                val appCtx = applicationContext
+                                BtPrinter.disconnectAsync { !Prefs(appCtx).keepConnection }
+                            }
+                        },
+                        onSetRasterMode = { prefs.rasterMode = it },
+                        onSetSingleRaster = { prefs.singleRaster = it },
+                        onDismiss = { showQuickSettings = false },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            btStateReceiver,
+            IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onStop() {
+        try { unregisterReceiver(btStateReceiver) } catch (_: Exception) {}
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSystemState()
+        if (prefs.alwaysReady && BtPrinter.hasPermission(this)) {
+            JobRunnerService.startReady(this)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pairedBefore?.let { outState.putStringArray(STATE_PAIRED_BEFORE, it.toTypedArray()) }
+        outState.putBoolean(STATE_ASKED_PERM, askedPermissionOnce)
+        outState.putBoolean(STATE_TEST_QUESTION, showTestQuestion)
+    }
+
+    private fun refreshSystemState() {
+        hasBtPermission = BtPrinter.hasPermission(this)
+        bluetoothEnabled = BtPrinter.adapter(this)?.isEnabled == true
+        printServiceEnabled = isPrintServiceEnabledOrNull()
+    }
+
+    private fun isPrintServiceEnabledOrNull(): Boolean? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val pm = getSystemService(PRINT_SERVICE) as? PrintManager
+                pm?.isPrintServiceEnabled(ComponentName(this, BtPrintService::class.java))
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+
+    private fun handlePrimaryAction(cardState: PrinterCardState) {
+        when (cardState) {
+            PrinterCardState.MissingPermission -> ensurePermission(fromUserTap = true)
+            PrinterCardState.BluetoothOff -> requestBluetoothOn()
+            PrinterCardState.NoPrinter -> choosePrinter()
+            PrinterCardState.Error -> retryConnection()
+            is PrinterCardState.Ready -> printTestReceipt()
+            is PrinterCardState.Connecting, PrinterCardState.Printing -> Unit
+        }
+    }
+
+    private fun ensurePermission(fromUserTap: Boolean) {
         val wanted = ArrayList<String>()
         if (Build.VERSION.SDK_INT >= 31 && !BtPrinter.hasPermission(this)) {
+            if (fromUserTap && askedPermissionOnce &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
+            ) {
+                openAppSettings()
+                return
+            }
             wanted += Manifest.permission.BLUETOOTH_CONNECT
             wanted += Manifest.permission.BLUETOOTH_SCAN
         }
         if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) wanted += Manifest.permission.POST_NOTIFICATIONS
-        if (wanted.isNotEmpty()) permLauncher.launch(wanted.toTypedArray())
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            wanted += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (wanted.isNotEmpty()) {
+            if (Build.VERSION.SDK_INT >= 31 && Manifest.permission.BLUETOOTH_CONNECT in wanted) {
+                askedPermissionOnce = true
+            }
+            permLauncher.launch(wanted.toTypedArray())
+        }
+    }
+
+    private fun openAppSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.fromParts("package", packageName, null)),
+            )
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun requestBluetoothOn() {
+        try {
+            btEnableLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+        }
+    }
+
+    private fun openBluetoothPairing() {
+        pairedBefore = PrinterPickerSheet.snapshotPairedBefore(this)
+        startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    }
+
+    private fun openAndroidPrintSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_PRINT_SETTINGS))
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun openBatteryHelp() {
+        Toast.makeText(this, R.string.autostart_hint, Toast.LENGTH_LONG).show()
+        val opened = AutoStart.open(this)
+        if (!opened) Toast.makeText(this, R.string.autostart_fallback, Toast.LENGTH_LONG).show()
+        requestBatteryExemption()
+    }
+
+    private fun toggleAlwaysReady(enabled: Boolean) {
+        prefs.alwaysReady = enabled
+        when {
+            !enabled -> JobRunnerService.stopReady(this)
+            !BtPrinter.hasPermission(this) -> {
+                batteryAfterPermission = true
+                ensurePermission(fromUserTap = true)
+            }
+            else -> {
+                JobRunnerService.startReady(this)
+                requestBatteryExemption()
+            }
+        }
     }
 
     @SuppressLint("BatteryLife")
     private fun requestBatteryExemption() {
         try {
-            val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
             if (!pm.isIgnoringBatteryOptimizations(packageName)) {
                 Toast.makeText(this, R.string.battery_hint, Toast.LENGTH_LONG).show()
                 startActivity(
                     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                        .setData(android.net.Uri.parse("package:$packageName"))
+                        .setData(Uri.parse("package:$packageName")),
                 )
             }
         } catch (e: Exception) {
@@ -111,87 +338,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        pairedBefore?.let { outState.putStringArray(STATE_PAIRED_BEFORE, it.toTypedArray()) }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        refreshStatus()
-        // Also runs right after the permission dialog closes.
-        if (prefs.alwaysReady && BtPrinter.hasPermission(this)) JobRunnerService.startReady(this)
-    }
-
-    private fun refreshStatus() {
-        val error = prefs.lastError
-        if (error != null) {
-            b.status.text = getString(R.string.status_error, error)
-            prefs.lastError = null
-        } else {
-            b.status.setText(if (prefs.printerMac == null) R.string.status_setup else R.string.status_idle)
-        }
-    }
-
-    private fun bindSettings() {
-        refreshPrinterLabel()
-        b.paperGroup.check(if (prefs.paperMm <= 58) R.id.paper58 else R.id.paper80)
-        b.paperGroup.addOnButtonCheckedListener { _, id, checked ->
-            if (checked) prefs.paperMm = if (id == R.id.paper58) 58 else 80
-        }
-        b.rasterGroup.check(if (prefs.rasterMode == 1) R.id.rasterEsc else R.id.rasterGs)
-        b.rasterGroup.addOnButtonCheckedListener { _, id, checked ->
-            if (checked) prefs.rasterMode = if (id == R.id.rasterEsc) 1 else 0
-        }
-        b.darkness.value = prefs.darkness.toFloat()
-        b.darkness.addOnChangeListener { _, v, _ -> prefs.darkness = v.toInt() }
-        b.margin.value = prefs.marginDots.toFloat()
-        b.margin.addOnChangeListener { _, v, _ -> prefs.marginDots = v.toInt() }
-        b.feed.value = prefs.feedLines.toFloat()
-        b.feed.addOnChangeListener { _, v, _ -> prefs.feedLines = v.toInt() }
-        b.swDither.isChecked = prefs.dither
-        b.swDither.setOnCheckedChangeListener { _, c -> prefs.dither = c }
-        b.swCut.isChecked = prefs.autoCut
-        b.swCut.setOnCheckedChangeListener { _, c -> prefs.autoCut = c }
-        b.swDrawer.isChecked = prefs.cashDrawer
-        b.swDrawer.setOnCheckedChangeListener { _, c -> prefs.cashDrawer = c }
-        b.swSlow.isChecked = prefs.slowMode
-        b.swSlow.setOnCheckedChangeListener { _, c -> prefs.slowMode = c }
-        b.swReady.isChecked = prefs.alwaysReady
-        b.swReady.setOnCheckedChangeListener { _, c ->
-            prefs.alwaysReady = c
-            when {
-                !c -> JobRunnerService.stopReady(this)
-                !BtPrinter.hasPermission(this) -> { batteryAfterPermission = true; ensurePermission() }
-                else -> { JobRunnerService.startReady(this); requestBatteryExemption() }
-            }
-        }
-        b.swKeep.isChecked = prefs.keepConnection
-        b.swKeep.setOnCheckedChangeListener { _, c ->
-            prefs.keepConnection = c
-            if (!c) {
-                val appCtx = applicationContext
-                BtPrinter.disconnectAsync { !Prefs(appCtx).keepConnection }
-            }
-        }
-        b.swSingle.isChecked = prefs.singleRaster
-        b.swSingle.setOnCheckedChangeListener { _, c -> prefs.singleRaster = c }
-    }
-
-    private fun refreshPrinterLabel() {
-        val mac = prefs.printerMac
-        b.btnTest.isVisible = mac != null
-        if (mac == null) {
-            b.printerName.setText(R.string.no_printer)
-            b.printerMac.text = ""
-        } else {
-            b.printerName.text = PrinterPickerLogic.displayName(prefs.printerName, getString(R.string.picker_unnamed))
-            b.printerMac.text = mac
-        }
-    }
-
     private fun choosePrinter() {
-        if (!BtPrinter.hasPermission(this)) { ensurePermission(); return }
+        if (!BtPrinter.hasPermission(this)) {
+            ensurePermission(fromUserTap = true)
+            return
+        }
         if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) return
         supportFragmentManager.executePendingTransactions()
         if (supportFragmentManager.findFragmentByTag(PrinterPickerSheet.TAG) != null) return
@@ -200,29 +351,63 @@ class MainActivity : AppCompatActivity() {
         PrinterPickerSheet.newInstance(before).show(supportFragmentManager, PrinterPickerSheet.TAG)
     }
 
-    private fun printTestReceipt() {
-        if (prefs.printerMac == null) { choosePrinter(); return }
-        setBusy(true)
+    /**
+     * Reconnects and verifies the Bluetooth link without sending any bytes.
+     * Never reprints an order.
+     */
+    private fun retryConnection() {
+        val mac = prefs.printerMac ?: run { choosePrinter(); return }
+        showTestQuestion = false
         lifecycleScope.launch {
-            val r = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bmp = TextRenderer.render(testReceipt(), prefs.dots, TestReceipt.columns(prefs.paperMm))
-                    PrintPipeline(this@MainActivity).printBitmaps(listOf(bmp), prefs.dots)
-                    bmp.recycle()
-                }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { BtPrinter(this@MainActivity).reconnect(mac, prefs.keepConnection) }
             }
-            setBusy(false)
-            r.onSuccess { b.status.setText(R.string.status_done); AppLog.i("Main", "test print done") }
-                .onFailure {
-                    b.status.text = getString(R.string.status_error, PrintFailure.message(this@MainActivity, it))
-                    AppLog.e("Main", "test print failed", it)
-                }
+            result.onSuccess {
+                prefs.lastError = null
+                AppLog.i("Main", "reconnect ok")
+            }.onFailure { err ->
+                prefs.lastError = PrintFailure.message(this@MainActivity, err)
+                SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                AppLog.e("Main", "reconnect failed", err)
+            }
+            refreshSystemState()
         }
     }
 
-    private fun setBusy(busy: Boolean) {
-        b.btnTest.isEnabled = !busy
-        if (busy) b.status.setText(R.string.status_printing)
+    private fun printTestReceipt() {
+        if (prefs.printerMac == null) {
+            choosePrinter()
+            return
+        }
+        showTestQuestion = false
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bmp = TextRenderer.render(testReceipt(), prefs.dots, TestReceipt.columns(prefs.paperMm))
+                    try {
+                        PrintPipeline(this@MainActivity).printBitmaps(listOf(bmp), prefs.dots)
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }
+            result.onSuccess { outcome ->
+                prefs.lastError = null
+                showTestQuestion = true
+                SummaryEvents.recordSendSuccess(
+                    ctx = this@MainActivity,
+                    isTest = true,
+                    reusedConnection = outcome.reusedConnection,
+                    connectDurationMs = outcome.connectDurationMs,
+                )
+                AppLog.i("Main", "test print done")
+            }.onFailure { err ->
+                prefs.lastError = PrintFailure.message(this@MainActivity, err)
+                SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                AppLog.e("Main", "test print failed", err)
+            }
+            refreshSystemState()
+        }
     }
 
     private fun testReceipt(): String {
@@ -249,5 +434,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val STATE_PAIRED_BEFORE = "pairedBefore"
+        private const val STATE_ASKED_PERM = "askedPerm"
+        private const val STATE_TEST_QUESTION = "testQuestion"
     }
 }

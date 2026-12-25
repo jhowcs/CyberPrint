@@ -552,4 +552,39 @@ class ConnectionDrainTest {
         assertNotSame(sock2, sock3)
         assertSame(sock3, h.runJob("AA:01", bytes = 4_000, keepOpen = true))
     }
+
+    @Test fun connectOnlyOpensAndHoldsWithoutWritingBytes() {
+        val h = Harness()
+        var connects = 0
+        val reused1 = h.pool.connectOnly(
+            mac = "AA:01",
+            keepOpen = true,
+            connect = { connects++; FakeSocket("AA:01") },
+            scheduleIdle = { h.idleScheduled += it },
+        )
+        assertFalse(reused1)
+        assertEquals(1, connects)
+        assertEquals("AA:01", h.pool.healthyHeldMac())
+        assertEquals(1, h.idleScheduled.size)
+
+        // Second connectOnly reuses the open link without reconnecting.
+        val reused2 = h.pool.connectOnly(
+            mac = "AA:01",
+            keepOpen = true,
+            connect = { connects++; FakeSocket("AA:01") },
+            scheduleIdle = { h.idleScheduled += it },
+        )
+        assertTrue(reused2)
+        assertEquals(1, connects)
+
+        // When keepOpen is false, connectOnly closes immediately after verifying.
+        val reused3 = h.pool.connectOnly(
+            mac = "AA:01",
+            keepOpen = false,
+            connect = { connects++; FakeSocket("AA:01") },
+            scheduleIdle = { h.idleScheduled += it },
+        )
+        assertTrue(reused3)
+        assertNull(h.pool.healthyHeldMac())
+    }
 }
