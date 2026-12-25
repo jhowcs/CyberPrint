@@ -25,9 +25,28 @@ JDK 17, Gradle 9.9.4, AGP 9.5.3 (built-in Kotlin 2.5.0), Jetpack Compose, Prefer
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-A release build needs `IORDER_KEYSTORE_FILE` (PKCS12 path), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEYSTORE_ALIAS`, and fails without them.
+A release build needs `IORDER_KEYSTORE_FILE` (PKCS12 path), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`, and fails without them.
 
-GitHub Actions builds a debug APK for every pull request. Signed builds run only from `main` and `v*` tags, using the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEYSTORE_ALIAS`; a tag also publishes a GitHub release. `versionCode` is `run number * 100 + attempt`, so do not rename the workflow file (that restarts the run number).
+GitHub Actions builds a debug APK for every pull request. Signed builds run only for version tags (`v*`), using the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`, and publish a GitHub release. `versionCode` is `run number * 100 + attempt`, so do not rename the workflow file (that restarts the run number).
+
+## Versions and releases
+
+The version lives in the `VERSION` file, and [CHANGELOG.md](CHANGELOG.md) needs an entry for it. Tag a commit that is on `main`, then approve the signed build.
+
+- **Test build:** `git tag v1.0.0-rc.1 origin/main && git push origin v1.0.0-rc.1` (a GitHub pre-release; next is `-rc.2`).
+- **Final release:** first replace `(not released yet / ainda não lançada)` on the `## X.Y.Z` heading in [CHANGELOG.md](CHANGELOG.md) with the `YYYY-MM-DD` release date and merge that commit to `main`, then `git tag v1.0.0 origin/main && git push origin v1.0.0`.
+
+Any other tag format, a version that differs from `VERSION`, a commit outside `main`, a missing changelog entry (or missing release date on a final tag), or a tag that already has a GitHub release stops the build before signing.
+
+### Approving a signed build
+
+Before clicking **Approve and deploy** on the `signing` environment:
+
+1. **Expected tag:** Confirm the run was triggered by a push to the exact `vX.Y.Z` or `vX.Y.Z-rc.N` tag requested.
+2. **Exact commit on `main`:** Confirm the commit SHA is the exact reviewed commit on `main`.
+3. **No unexpected workflow or build edits:** Check any changes to `.github/workflows/build.yml`, `.github/scripts/`, `app/build.gradle.kts` and `gradle/` since the previous signed build.
+4. **Earlier jobs green:** Confirm `test` and `check-tag` both passed.
+5. **Fingerprint after signing:** Confirm the build log shows the expected `versionName`, higher `versionCode`, and signing certificate SHA-256 `5987fafdaad790f7b272def50abbc7059771ac8de54951e8b26b980a2ab8d1ec`.
 
 ## Credits and licence
 

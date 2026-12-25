@@ -532,9 +532,13 @@ class MainActivity : AppCompatActivity() {
                     AppLog.i("Main", "test print done")
                 }.onFailure { err ->
                     val isPrinterErr = PrintFailure.isPrinterUnreachable(err)
-                    prefs.setError(PrintFailure.message(this@MainActivity, err), isPrinterFailure = isPrinterErr)
+                    val msg = PrintFailure.message(this@MainActivity, err)
+                    prefs.setError(msg, isPrinterFailure = isPrinterErr)
                     if (isPrinterErr) {
                         SummaryEvents.record(this@MainActivity, SummaryEventType.PRINTER_NO_ANSWER)
+                    }
+                    if (routeStack.lastOrNull() != MainRoute.Home) {
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                     }
                     AppLog.e("Main", "test print failed", err)
                 }
