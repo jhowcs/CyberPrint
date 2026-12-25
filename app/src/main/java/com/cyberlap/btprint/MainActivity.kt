@@ -17,6 +17,7 @@ import android.os.PowerManager
 import android.print.PrintManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,9 +27,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.lifecycleScope
 import com.cyberlap.btprint.bt.BtPrinter
 import com.cyberlap.btprint.bt.PrinterLiveStateHolder
+import com.cyberlap.btprint.bt.PrinterPhase
 import com.cyberlap.btprint.print.BtPrintService
 import com.cyberlap.btprint.print.JobRunnerService
 import com.cyberlap.btprint.print.PrintFailure
@@ -39,12 +42,15 @@ import com.cyberlap.btprint.ui.home.HomeActions
 import com.cyberlap.btprint.ui.home.HomeScreen
 import com.cyberlap.btprint.ui.home.HomeUiState
 import com.cyberlap.btprint.ui.home.PrinterCardState
-import com.cyberlap.btprint.ui.home.QuickSettingsDialog
 import com.cyberlap.btprint.ui.home.resolvePrinterCardState
 import com.cyberlap.btprint.ui.picker.PickerDeviceRow
 import com.cyberlap.btprint.ui.picker.PrinterPickerActions
 import com.cyberlap.btprint.ui.picker.PrinterPickerModal
 import com.cyberlap.btprint.ui.picker.buildPrinterPickerUiState
+import com.cyberlap.btprint.ui.problems.ProblemsActions
+import com.cyberlap.btprint.ui.problems.ProblemsScreen
+import com.cyberlap.btprint.ui.settings.AllSettingsActions
+import com.cyberlap.btprint.ui.settings.AllSettingsScreen
 import com.cyberlap.btprint.ui.theme.IOrderTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -65,7 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var bluetoothEnabled by mutableStateOf(true)
     private var printServiceEnabled by mutableStateOf<Boolean?>(null)
     private var showTestQuestion by mutableStateOf(false)
-    private var showQuickSettings by mutableStateOf(false)
+    private var routeStack by mutableStateOf(listOf(MainRoute.Home))
     private var showPrinterPicker by mutableStateOf(false)
     private var bondedDevices by mutableStateOf<List<PairedDevice>>(emptyList())
     private var actionInFlight by mutableStateOf(false)
@@ -105,6 +111,10 @@ class MainActivity : AppCompatActivity() {
         askedPermissionOnce = savedInstanceState?.getBoolean(STATE_ASKED_PERM) == true
         showTestQuestion = savedInstanceState?.getBoolean(STATE_TEST_QUESTION) == true
         showPrinterPicker = savedInstanceState?.getBoolean(STATE_SHOW_PICKER) == true
+        savedInstanceState?.getStringArray(STATE_ROUTE_STACK)?.let { saved ->
+            val restored = saved.mapNotNull { name -> MainRoute.entries.firstOrNull { it.name == name } }
+            if (restored.isNotEmpty()) routeStack = restored
+        }
 
         settingsStore = SettingsStore.get(this)
         prefs = Prefs(this)
@@ -143,26 +153,74 @@ class MainActivity : AppCompatActivity() {
                     versionCode = BuildConfig.VERSION_CODE,
                 )
 
-                HomeScreen(
-                    state = uiState,
-                    actions = HomeActions(
-                        onPrimaryAction = { handlePrimaryAction(cardState) },
-                        onChangePrinter = { choosePrinter() },
-                        onPairNewPrinter = { openBluetoothPairing() },
-                        onTestQuestionYes = { showTestQuestion = false },
-                        onTestQuestionNo = {
-                            showTestQuestion = false
-                            showQuickSettings = true
-                        },
-                        onSelectPaperMm = { mm -> prefs.paperMm = mm },
-                        onToggleAlwaysReady = { enabled -> toggleAlwaysReady(enabled) },
-                        onOpenBattery = { openBatteryHelp() },
-                        onOpenAndroidPrinting = { openAndroidPrintSettings() },
-                        onOpenProblems = { showQuickSettings = true },
-                        onOpenAllSettings = { showQuickSettings = true },
-                        onOpenLog = { startActivity(Intent(this, LogActivity::class.java)) },
-                    ),
-                )
+                val testInFlight = actionInFlight || live.phase != PrinterPhase.Idle
+                val testButtonLabel = when {
+                    live.phase == PrinterPhase.Connecting -> stringResource(R.string.ds_action_connecting)
+                    live.phase == PrinterPhase.Printing || actionInFlight -> stringResource(R.string.ds_action_printing)
+                    else -> stringResource(R.string.ds_action_test)
+                }
+
+                BackHandler(enabled = routeStack.size > 1) {
+                    popRoute()
+                }
+
+                when (routeStack.last()) {
+                    MainRoute.Home -> HomeScreen(
+                        state = uiState,
+                        actions = HomeActions(
+                            onPrimaryAction = { handlePrimaryAction(cardState) },
+                            onChangePrinter = { choosePrinter() },
+                            onPairNewPrinter = { openBluetoothPairing() },
+                            onTestQuestionYes = { showTestQuestion = false },
+                            onTestQuestionNo = {
+                                showTestQuestion = false
+                                pushRoute(MainRoute.Problems)
+                            },
+                            onSelectPaperMm = { mm -> prefs.paperMm = mm },
+                            onToggleAlwaysReady = { enabled -> toggleAlwaysReady(enabled) },
+                            onOpenBattery = { openBatteryHelp() },
+                            onOpenAndroidPrinting = { openAndroidPrintSettings() },
+                            onOpenProblems = { pushRoute(MainRoute.Problems) },
+                            onOpenAllSettings = { pushRoute(MainRoute.AllSettings) },
+                            onOpenLog = { startActivity(Intent(this, LogActivity::class.java)) },
+                        ),
+                    )
+                    MainRoute.Problems -> ProblemsScreen(
+                        settings = settings,
+                        testInFlight = testInFlight,
+                        testButtonLabel = testButtonLabel,
+                        actions = ProblemsActions(
+                            onBack = { popRoute() },
+                            onSetDarkness = { prefs.darkness = it },
+                            onSetMargin = { prefs.marginDots = it },
+                            onSetFeed = { prefs.feedLines = it },
+                            onSetSlowMode = { prefs.slowMode = it },
+                            onSetDither = { prefs.dither = it },
+                            onTestPrint = { printTestReceipt() },
+                            onOpenAllSettings = { pushRoute(MainRoute.AllSettings) },
+                        ),
+                    )
+                    MainRoute.AllSettings -> AllSettingsScreen(
+                        settings = settings,
+                        testInFlight = testInFlight,
+                        testButtonLabel = testButtonLabel,
+                        actions = AllSettingsActions(
+                            onBack = { popRoute() },
+                            onSetDarkness = { prefs.darkness = it },
+                            onSetMargin = { prefs.marginDots = it },
+                            onSetFeed = { prefs.feedLines = it },
+                            onSetDither = { prefs.dither = it },
+                            onSetAutoCut = { prefs.autoCut = it },
+                            onSetCashDrawer = { prefs.cashDrawer = it },
+                            onSetSlowMode = { prefs.slowMode = it },
+                            onSetKeepConnection = { keep -> setKeepConnection(keep) },
+                            onToggleAlwaysReady = { enabled -> toggleAlwaysReady(enabled) },
+                            onSetRasterMode = { prefs.rasterMode = it },
+                            onSetSingleRaster = { prefs.singleRaster = it },
+                            onTestPrint = { printTestReceipt() },
+                        ),
+                    )
+                }
 
                 if (showPrinterPicker) {
                     val pickerState = buildPrinterPickerUiState(
@@ -186,29 +244,6 @@ class MainActivity : AppCompatActivity() {
                             onPairNewPrinter = { openBluetoothPairing() },
                             onRequestPermission = { ensurePermission(fromUserTap = true) },
                         ),
-                    )
-                }
-
-                if (showQuickSettings) {
-                    QuickSettingsDialog(
-                        settings = settings,
-                        onSetDarkness = { prefs.darkness = it },
-                        onSetMargin = { prefs.marginDots = it },
-                        onSetFeed = { prefs.feedLines = it },
-                        onSetDither = { prefs.dither = it },
-                        onSetAutoCut = { prefs.autoCut = it },
-                        onSetCashDrawer = { prefs.cashDrawer = it },
-                        onSetSlowMode = { prefs.slowMode = it },
-                        onSetKeepConnection = { keep ->
-                            prefs.keepConnection = keep
-                            if (!keep) {
-                                val appCtx = applicationContext
-                                BtPrinter.disconnectAsync { !Prefs(appCtx).keepConnection }
-                            }
-                        },
-                        onSetRasterMode = { prefs.rasterMode = it },
-                        onSetSingleRaster = { prefs.singleRaster = it },
-                        onDismiss = { showQuickSettings = false },
                     )
                 }
             }
@@ -251,6 +286,27 @@ class MainActivity : AppCompatActivity() {
         outState.putBoolean(STATE_ASKED_PERM, askedPermissionOnce)
         outState.putBoolean(STATE_TEST_QUESTION, showTestQuestion)
         outState.putBoolean(STATE_SHOW_PICKER, showPrinterPicker)
+        outState.putStringArray(STATE_ROUTE_STACK, routeStack.map { it.name }.toTypedArray())
+    }
+
+    private fun pushRoute(route: MainRoute) {
+        if (routeStack.lastOrNull() != route) {
+            routeStack = routeStack + route
+        }
+    }
+
+    private fun popRoute() {
+        if (routeStack.size > 1) {
+            routeStack = routeStack.dropLast(1)
+        }
+    }
+
+    private fun setKeepConnection(keep: Boolean) {
+        prefs.keepConnection = keep
+        if (!keep) {
+            val appCtx = applicationContext
+            BtPrinter.disconnectAsync { !Prefs(appCtx).keepConnection }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -511,10 +567,17 @@ class MainActivity : AppCompatActivity() {
         ).joinToString("\n")
     }
 
+    private enum class MainRoute {
+        Home,
+        Problems,
+        AllSettings,
+    }
+
     companion object {
         private const val STATE_PAIRED_BEFORE = "pairedBefore"
         private const val STATE_ASKED_PERM = "askedPerm"
         private const val STATE_TEST_QUESTION = "testQuestion"
         private const val STATE_SHOW_PICKER = "showPicker"
+        private const val STATE_ROUTE_STACK = "routeStack"
     }
 }

@@ -343,6 +343,15 @@ class SettingsStore internal constructor(
         const val FEED_MAX = 12
         const val FEED_STEP = 1
 
+        fun stepDarkness(current: Int, deltaSteps: Int): Int =
+            (current + deltaSteps * DARKNESS_STEP).coerceIn(DARKNESS_MIN, DARKNESS_MAX)
+
+        fun stepMargin(current: Int, deltaSteps: Int): Int =
+            (current + deltaSteps * MARGIN_STEP).coerceIn(MARGIN_MIN, MARGIN_MAX)
+
+        fun stepFeed(current: Int, deltaSteps: Int): Int =
+            (current + deltaSteps * FEED_STEP).coerceIn(FEED_MIN, FEED_MAX)
+
         // Keep exact 1.0.0 key names so SharedPreferencesMigration maps every key 1:1.
         internal val KEY_MAC = stringPreferencesKey("mac")
         internal val KEY_NAME = stringPreferencesKey("name")
