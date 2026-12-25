@@ -1,81 +1,87 @@
 package com.cyberlap.btprint
 
 import android.content.Context
-import androidx.core.content.edit
+import kotlinx.coroutines.runBlocking
 
+/**
+ * Synchronous facade over [SettingsStore] for background services and legacy callers.
+ * New Compose UI should collect [SettingsStore.settings] directly.
+ */
 class Prefs(ctx: Context) {
-    private val sp = ctx.getSharedPreferences("iorder_print", Context.MODE_PRIVATE)
+    private val store = SettingsStore.get(ctx)
+
+    private fun current(): AppSettings = runBlocking { store.snapshot() }
 
     var printerMac: String?
-        get() = sp.getString("mac", null)
-        set(v) = sp.edit { putString("mac", v) }
+        get() = current().printerMac
+        set(v) = runBlocking { store.setPrinterMac(v) }
 
     var printerName: String?
-        get() = sp.getString("name", null)
-        set(v) = sp.edit { putString("name", v) }
+        get() = current().printerName
+        set(v) = runBlocking { store.setPrinterName(v) }
 
     /** 58 or 80 */
     var paperMm: Int
-        get() = sp.getInt("paper", 80)
-        set(v) = sp.edit { putInt("paper", v) }
+        get() = current().paperMm
+        set(v) = runBlocking { store.setPaperMm(v) }
 
     val dots: Int get() = dotsFor(paperMm)
 
-    /** 0..255 threshold; higher = darker output. Default 160. */
+    /** 40..230 threshold; higher = darker output. Default 160. */
     var darkness: Int
-        get() = sp.getInt("dark", 160)
-        set(v) = sp.edit { putInt("dark", v.coerceIn(40, 230)) }
+        get() = current().darkness
+        set(v) = runBlocking { store.setDarkness(v) }
 
     var feedLines: Int
-        get() = sp.getInt("feed", 5)
-        set(v) = sp.edit { putInt("feed", v.coerceIn(0, 12)) }
+        get() = current().feedLines
+        set(v) = runBlocking { store.setFeedLines(v) }
 
     var dither: Boolean
-        get() = sp.getBoolean("dither", false)
-        set(v) = sp.edit { putBoolean("dither", v) }
+        get() = current().dither
+        set(v) = runBlocking { store.setDither(v) }
 
     var autoCut: Boolean
-        get() = sp.getBoolean("cut", true)
-        set(v) = sp.edit { putBoolean("cut", v) }
+        get() = current().autoCut
+        set(v) = runBlocking { store.setAutoCut(v) }
 
     var cashDrawer: Boolean
-        get() = sp.getBoolean("drawer", false)
-        set(v) = sp.edit { putBoolean("drawer", v) }
+        get() = current().cashDrawer
+        set(v) = runBlocking { store.setCashDrawer(v) }
 
     var slowMode: Boolean
-        get() = sp.getBoolean("slow", false)
-        set(v) = sp.edit { putBoolean("slow", v) }
+        get() = current().slowMode
+        set(v) = runBlocking { store.setSlowMode(v) }
 
     /** Side margin in dots: content is shrunk and centred so printers whose head
      *  does not reach the paper edge stop clipping the first/last characters. */
     var marginDots: Int
-        get() = sp.getInt("margin", 0)
-        set(v) = sp.edit { putInt("margin", v.coerceIn(0, 48)) }
+        get() = current().marginDots
+        set(v) = runBlocking { store.setMarginDots(v) }
 
     /** Keep a foreground "ready" service alive so OEM ROMs let the print spooler bind instantly. */
     var alwaysReady: Boolean
-        get() = sp.getBoolean("alwaysReady", true)
-        set(v) = sp.edit { putBoolean("alwaysReady", v) }
+        get() = current().alwaysReady
+        set(v) = runBlocking { store.setAlwaysReady(v) }
 
     /** Keep the Bluetooth link open between jobs (closed after 60 s idle). */
     var keepConnection: Boolean
-        get() = sp.getBoolean("keepConn", true)
-        set(v) = sp.edit { putBoolean("keepConn", v) }
+        get() = current().keepConnection
+        set(v) = runBlocking { store.setKeepConnection(v) }
 
     /** Send the whole page as ONE GS v 0 command instead of horizontal bands. */
     var singleRaster: Boolean
-        get() = sp.getBoolean("singleRaster", true)
-        set(v) = sp.edit { putBoolean("singleRaster", v) }
+        get() = current().singleRaster
+        set(v) = runBlocking { store.setSingleRaster(v) }
 
     /** Last print-service failure, surfaced in MainActivity. */
     var lastError: String?
-        get() = sp.getString("lastError", null)
-        set(v) = sp.edit { putString("lastError", v) }
+        get() = current().lastError
+        set(v) = runBlocking { store.setLastError(v) }
 
     /** 0 = GS v 0 raster (modern), 1 = ESC * bit-image (legacy/compatible). */
     var rasterMode: Int
-        get() = sp.getInt("raster", 0)
-        set(v) = sp.edit { putInt("raster", v) }
+        get() = current().rasterMode
+        set(v) = runBlocking { store.setRasterMode(v) }
 
     companion object {
         const val DOTS_58 = 384

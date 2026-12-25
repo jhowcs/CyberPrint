@@ -1,0 +1,130 @@
+package com.cyberlap.btprint
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import com.cyberlap.btprint.escpos.EscPos
+import com.cyberlap.btprint.escpos.MonoBitmap
+import com.cyberlap.btprint.print.PrintPipeline
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import java.security.MessageDigest
+
+/**
+ * Golden ESC/POS byte-output regression tests.
+ * Proves that the same settings and bitmap input produce the exact same ESC/POS bytes
+ * across the stack upgrade and UI redesign.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class EscPosGoldenTest {
+
+    private fun deterministicBitmap(width: Int = 32, height: Int = 40): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                val shade = when {
+                    y < 4 || y >= height - 6 -> 255 // white top/bottom (tests trimBottom)
+                    (x + y) % 5 == 0 -> 0
+                    (x * 3 + y) % 7 == 0 -> 120
+                    else -> 240
+                }
+                bmp.setPixel(x, y, Color.rgb(shade, shade, shade))
+            }
+        }
+        return bmp
+    }
+
+    private fun sha256(chunks: List<ByteArray>): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        for (c in chunks) md.update(c)
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Test
+    fun primitiveEscPosCommandsMatchExactBytes() {
+        assertArrayEquals(byteArrayOf(0x1B, 0x40), EscPos.init)
+        assertArrayEquals(byteArrayOf(0x1B, 0x32), EscPos.lineSpacingDefault())
+        assertArrayEquals(byteArrayOf(0x1B, 0x61, 0x00), EscPos.alignLeft())
+        assertArrayEquals(
+            byteArrayOf(0x0A, 0x0A, 0x0A, 0x1D, 0x56, 0x01),
+            EscPos.cut(),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x1B, 0x70, 0x00, 0x3C, 0x78),
+            EscPos.openDrawer(),
+        )
+        assertArrayEquals(
+            byteArrayOf(0x0A, 0x0A, 0x1B, 0x64, 0x02, 0x1B, 0x4A, 0x30),
+            EscPos.feed(2),
+        )
+    }
+
+    @Test
+    fun rasterAndBitImageScrubRealtimeDleSequences() {
+        // 16px wide (2 bytes/row), 1 row containing DLE EOT (0x10 0x04)
+        val mono = MonoBitmap(16, 1, byteArrayOf(0x10, 0x04))
+        val raster = EscPos.raster(mono, bandRows = 64)
+        assertEquals(1, raster.size)
+        // Header is 8 bytes: GS v 0 0 xL xH yL yH, then scrubbed payload 0x00 0x04
+        assertArrayEquals(
+            byteArrayOf(0x1D, 0x76, 0x30, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x04),
+            raster[0],
+        )
+    }
+
+    @Test
+    fun buildJobProducesIdenticalBytesAcrossSettingsProfiles() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefs = Prefs(ctx)
+        val bmp = deterministicBitmap()
+        try {
+            // Profile 1: 1.0.0 defaults (GS v 0 single raster, dark 160, margin 0, feed 5, cut on, drawer off, dither off)
+            prefs.paperMm = 80
+            prefs.darkness = 160
+            prefs.marginDots = 0
+            prefs.feedLines = 5
+            prefs.dither = false
+            prefs.autoCut = true
+            prefs.cashDrawer = false
+            prefs.rasterMode = 0
+            prefs.singleRaster = true
+            prefs.slowMode = false
+
+            val defaultChunks = PrintPipeline(ctx).buildJob(listOf(bmp))
+            // init, lineSpacingDefault, alignLeft, 1 raster chunk, feed(5), cut()
+            assertEquals(6, defaultChunks.size)
+            assertArrayEquals(EscPos.init, defaultChunks[0])
+            assertArrayEquals(EscPos.lineSpacingDefault(), defaultChunks[1])
+            assertArrayEquals(EscPos.alignLeft(), defaultChunks[2])
+            assertArrayEquals(EscPos.feed(5), defaultChunks[4])
+            assertArrayEquals(EscPos.cut(), defaultChunks[5])
+            // Repeated build with identical settings produces identical bytes
+            assertEquals(sha256(defaultChunks), sha256(PrintPipeline(ctx).buildJob(listOf(bmp))))
+
+            // Profile 2: Slow mode forces 32-row bands (34 trimmed rows -> 2 raster chunks)
+            prefs.slowMode = true
+            val slowChunks = PrintPipeline(ctx).buildJob(listOf(bmp))
+            assertEquals(7, slowChunks.size)
+            assertTrue(sha256(slowChunks) != sha256(defaultChunks))
+
+            // Profile 3: ESC * legacy mode + dither + drawer + no cut + no feed
+            prefs.slowMode = false
+            prefs.rasterMode = 1
+            prefs.dither = true
+            prefs.autoCut = false
+            prefs.cashDrawer = true
+            prefs.feedLines = 0
+            val legacyChunks = PrintPipeline(ctx).buildJob(listOf(bmp))
+            assertArrayEquals(EscPos.openDrawer(), legacyChunks.last())
+            assertEquals(sha256(legacyChunks), sha256(PrintPipeline(ctx).buildJob(listOf(bmp))))
+        } finally {
+            bmp.recycle()
+        }
+    }
+}

@@ -18,10 +18,10 @@ Distributed as a direct download (`iorder-print.apk`), not through Google Play. 
 
 ## Building
 
-JDK 17 and Android SDK platform 35.
+JDK 17, Gradle 9+, Android Gradle Plugin 9+ (built-in Kotlin, Jetpack Compose, Coroutines, Preferences DataStore), Android SDK platform 37.1 (`targetSdk 35`, `minSdk 26`) and Build Tools 36+.
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
 A release build needs `IORDER_KEYSTORE_FILE` (PKCS12 path), `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`, and fails without them.
