@@ -224,6 +224,7 @@
     <string name="ds_log_clear_text">Todos os eventos salvos neste celular serão apagados. Se o suporte pediu o registro, compartilhe antes.</string>
     <string name="ds_cancel">Cancelar</string>
     <string name="ds_log_today">Hoje, %1$s</string>
+    <string name="ds_log_date_pattern">dd/MM/yyyy</string>
 
     <!-- Resumo structured events -->
     <string name="ds_event_always_ready_title">Sempre pronto ligado</string>

@@ -224,6 +224,7 @@
     <string name="ds_log_clear_text">Every event saved on this phone will be deleted. If support asked for the log, share it first.</string>
     <string name="ds_cancel">Cancel</string>
     <string name="ds_log_today">Today, %1$s</string>
+    <string name="ds_log_date_pattern">yyyy-MM-dd</string>
 
     <!-- Resumo structured events -->
     <string name="ds_event_always_ready_title">Always ready on</string>
