@@ -1,6 +1,6 @@
 package com.cyberlap.btprint
 
-/** Banner state shown at the top of [PrinterPickerSheet], ordered by priority. */
+/** Banner state shown at the top of the printer picker sheet, ordered by priority. */
 enum class PickerNotice {
     NEED_PERMISSION,
     BLUETOOTH_OFF,
@@ -8,7 +8,7 @@ enum class PickerNotice {
     NONE_LIKELY,
 }
 
-/** Pure decision logic for [PrinterPickerSheet] and [MainActivity] printer selection. */
+/** Pure decision logic for the Compose printer picker and [MainActivity] printer selection. */
 object PrinterPickerLogic {
     fun notice(
         hasPermission: Boolean,

@@ -1,6 +1,8 @@
 package com.cyberlap.btprint.ui.picker
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -536,6 +538,7 @@ private fun OthersExpanderHeader(
     val reducedMotion = rememberReducedMotion()
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "othersChevronRotation",
     )
     val stateDesc = stringResource(if (expanded) R.string.state_expanded else R.string.state_collapsed)

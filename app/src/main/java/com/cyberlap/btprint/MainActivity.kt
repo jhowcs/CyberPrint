@@ -402,8 +402,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openBluetoothPairing() {
-        pairedBefore = PrinterPickerSheet.snapshotPairedBefore(this)
+        pairedBefore = snapshotPairedBefore()
         startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+    }
+
+    private fun snapshotPairedBefore(): Set<String>? {
+        val hasPermission = BtPrinter.hasPermission(this)
+        val enabled = runCatching { BtPrinter.adapter(this)?.isEnabled == true }.getOrDefault(false)
+        return PrinterPickerLogic.snapshotPairedBefore(hasPermission, enabled) {
+            BtPrinter.bondedDevices(this).map { it.address }.toSet()
+        }
     }
 
     private fun openAndroidPrintSettings() {
