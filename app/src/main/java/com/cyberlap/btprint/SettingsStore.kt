@@ -2,20 +2,38 @@ package com.cyberlap.btprint
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = SettingsStore.DATASTORE_NAME,
+    corruptionHandler = ReplaceFileCorruptionHandler { ex ->
+        AppLog.e("Prefs", "corrupt settings store, resetting to defaults", ex)
+        emptyPreferences()
+    },
     produceMigrations = { ctx -> listOf(SharedPreferencesMigration(ctx, SettingsStore.LEGACY_PREFS_NAME)) },
 )
 
@@ -43,37 +61,224 @@ data class AppSettings(
 /**
  * Preferences DataStore backing all app settings.
  *
- * Automatically migrates existing 1.0.0 SharedPreferences ("iorder_print") on first read,
- * preserving every key name and value so updates never lose the chosen printer or settings.
+ * - Automatically migrates existing 1.0.0 SharedPreferences ("iorder_print") on first read.
+ * - Maintains a coherent in-memory cache so synchronous callers ([Prefs]) never block the
+ *   main thread on fsync and never throw [InterruptedException] on cancelled job threads.
+ * - Serializes disk writes in strict FIFO order on a single IO lane.
+ * - Recovers cleanly from corrupt files or read [IOException] by falling back to defaults.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsStore internal constructor(
     private val dataStore: DataStore<Preferences>,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)),
 ) {
-    val settings: Flow<AppSettings> = dataStore.data.map(::fromPreferences)
+    private class WriteOp(
+        val applyToPrefs: (MutablePreferences) -> Unit,
+        val done: CompletableDeferred<Unit>? = null,
+    )
 
-    suspend fun snapshot(): AppSettings = settings.first()
+    private val stateLock = Any()
+    private val initLatch = CountDownLatch(1)
+    private val initDeferred = CompletableDeferred<Unit>()
+    @Volatile
+    private var initialized = false
+    private val pendingStateTransforms = ArrayList<(AppSettings) -> AppSettings>()
+    private val _settings = MutableStateFlow(AppSettings())
+    private val writeQueue = Channel<WriteOp>(Channel.UNLIMITED)
 
-    suspend fun setPrinterMac(value: String?) = update { it.setNullableString(KEY_MAC, value) }
-    suspend fun setPrinterName(value: String?) = update { it.setNullableString(KEY_NAME, value) }
-    suspend fun setPaperMm(value: Int) = update { it[KEY_PAPER] = value }
-    suspend fun setDarkness(value: Int) = update { it[KEY_DARK] = value.coerceIn(DARKNESS_MIN, DARKNESS_MAX) }
-    suspend fun setFeedLines(value: Int) = update { it[KEY_FEED] = value.coerceIn(FEED_MIN, FEED_MAX) }
-    suspend fun setDither(value: Boolean) = update { it[KEY_DITHER] = value }
-    suspend fun setAutoCut(value: Boolean) = update { it[KEY_CUT] = value }
-    suspend fun setCashDrawer(value: Boolean) = update { it[KEY_DRAWER] = value }
-    suspend fun setSlowMode(value: Boolean) = update { it[KEY_SLOW] = value }
-    suspend fun setMarginDots(value: Int) = update { it[KEY_MARGIN] = value.coerceIn(MARGIN_MIN, MARGIN_MAX) }
-    suspend fun setAlwaysReady(value: Boolean) = update { it[KEY_ALWAYS_READY] = value }
-    suspend fun setKeepConnection(value: Boolean) = update { it[KEY_KEEP_CONN] = value }
-    suspend fun setSingleRaster(value: Boolean) = update { it[KEY_SINGLE_RASTER] = value }
-    suspend fun setLastError(value: String?) = update { it.setNullableString(KEY_LAST_ERROR, value) }
-    suspend fun setRasterMode(value: Int) = update { it[KEY_RASTER] = value }
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-    suspend fun update(block: (MutablePreferences) -> Unit) {
-        dataStore.edit(block)
+    init {
+        scope.launch {
+            val initial = safeReadDataStore()
+            synchronized(stateLock) {
+                var s = initial
+                for (t in pendingStateTransforms) s = t(s)
+                pendingStateTransforms.clear()
+                _settings.value = s
+                initialized = true
+            }
+            initLatch.countDown()
+            initDeferred.complete(Unit)
+
+            for (op in writeQueue) {
+                try {
+                    dataStore.edit(op.applyToPrefs)
+                } catch (e: IOException) {
+                    AppLog.e("Prefs", "failed writing settings", e)
+                } finally {
+                    op.done?.complete(Unit)
+                }
+            }
+        }
     }
 
-    private fun MutablePreferences.setNullableString(key: Preferences.Key<String>, value: String?) {
+    private suspend fun safeReadDataStore(): AppSettings {
+        val prefs = dataStore.data
+            .catch { ex ->
+                if (ex is IOException) {
+                    AppLog.e("Prefs", "failed reading settings", ex)
+                    emit(emptyPreferences())
+                } else {
+                    throw ex
+                }
+            }
+            .first()
+        return fromPreferences(prefs)
+    }
+
+    /**
+     * Returns the latest coherent [AppSettings] without blocking on fsync or throwing
+     * [InterruptedException] when called from an interrupted worker thread.
+     */
+    internal fun currentSync(): AppSettings {
+        if (!initialized) awaitInitUninterruptibly()
+        return _settings.value
+    }
+
+    private fun awaitInitUninterruptibly() {
+        var interrupted = false
+        try {
+            while (true) {
+                try {
+                    initLatch.await()
+                    return
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    /** Non-blocking update: updates the in-memory cache immediately and persists FIFO on IO. */
+    internal fun enqueueUpdate(
+        updateState: (AppSettings) -> AppSettings,
+        updatePrefs: (MutablePreferences) -> Unit,
+    ) {
+        synchronized(stateLock) {
+            if (initialized) {
+                _settings.value = updateState(_settings.value)
+            } else {
+                pendingStateTransforms += updateState
+            }
+        }
+        writeQueue.trySend(WriteOp(updatePrefs))
+    }
+
+    /** Suspends until initial load and all previously enqueued writes have flushed to DataStore. */
+    suspend fun awaitPendingWrites() {
+        initDeferred.await()
+        val barrier = CompletableDeferred<Unit>()
+        writeQueue.send(WriteOp({}, barrier))
+        barrier.await()
+    }
+
+    /** Suspends until initialized and returns the current settings snapshot. */
+    suspend fun snapshot(): AppSettings {
+        initDeferred.await()
+        return _settings.value
+    }
+
+    /** Reads directly from DataStore after flushing any pending writes (useful for persistence checks). */
+    internal suspend fun readPersisted(): AppSettings {
+        awaitPendingWrites()
+        return safeReadDataStore()
+    }
+
+    private suspend fun suspendUpdate(
+        updateState: (AppSettings) -> AppSettings,
+        updatePrefs: (MutablePreferences) -> Unit,
+    ) {
+        val done = CompletableDeferred<Unit>()
+        synchronized(stateLock) {
+            if (initialized) {
+                _settings.value = updateState(_settings.value)
+            } else {
+                pendingStateTransforms += updateState
+            }
+        }
+        writeQueue.send(WriteOp(updatePrefs, done))
+        done.await()
+    }
+
+    suspend fun setPrinterMac(value: String?) = suspendUpdate(
+        { it.copy(printerMac = value) },
+        { it.setNullableString(KEY_MAC, value) },
+    )
+
+    suspend fun setPrinterName(value: String?) = suspendUpdate(
+        { it.copy(printerName = value) },
+        { it.setNullableString(KEY_NAME, value) },
+    )
+
+    suspend fun setPaperMm(value: Int) = suspendUpdate(
+        { it.copy(paperMm = value) },
+        { it[KEY_PAPER] = value },
+    )
+
+    suspend fun setDarkness(value: Int) {
+        val clamped = value.coerceIn(DARKNESS_MIN, DARKNESS_MAX)
+        suspendUpdate({ it.copy(darkness = clamped) }, { it[KEY_DARK] = clamped })
+    }
+
+    suspend fun setFeedLines(value: Int) {
+        val clamped = value.coerceIn(FEED_MIN, FEED_MAX)
+        suspendUpdate({ it.copy(feedLines = clamped) }, { it[KEY_FEED] = clamped })
+    }
+
+    suspend fun setDither(value: Boolean) = suspendUpdate(
+        { it.copy(dither = value) },
+        { it[KEY_DITHER] = value },
+    )
+
+    suspend fun setAutoCut(value: Boolean) = suspendUpdate(
+        { it.copy(autoCut = value) },
+        { it[KEY_CUT] = value },
+    )
+
+    suspend fun setCashDrawer(value: Boolean) = suspendUpdate(
+        { it.copy(cashDrawer = value) },
+        { it[KEY_DRAWER] = value },
+    )
+
+    suspend fun setSlowMode(value: Boolean) = suspendUpdate(
+        { it.copy(slowMode = value) },
+        { it[KEY_SLOW] = value },
+    )
+
+    suspend fun setMarginDots(value: Int) {
+        val clamped = value.coerceIn(MARGIN_MIN, MARGIN_MAX)
+        suspendUpdate({ it.copy(marginDots = clamped) }, { it[KEY_MARGIN] = clamped })
+    }
+
+    suspend fun setAlwaysReady(value: Boolean) = suspendUpdate(
+        { it.copy(alwaysReady = value) },
+        { it[KEY_ALWAYS_READY] = value },
+    )
+
+    suspend fun setKeepConnection(value: Boolean) = suspendUpdate(
+        { it.copy(keepConnection = value) },
+        { it[KEY_KEEP_CONN] = value },
+    )
+
+    suspend fun setSingleRaster(value: Boolean) = suspendUpdate(
+        { it.copy(singleRaster = value) },
+        { it[KEY_SINGLE_RASTER] = value },
+    )
+
+    suspend fun setLastError(value: String?) = suspendUpdate(
+        { it.copy(lastError = value) },
+        { it.setNullableString(KEY_LAST_ERROR, value) },
+    )
+
+    suspend fun setRasterMode(value: Int) = suspendUpdate(
+        { it.copy(rasterMode = value) },
+        { it[KEY_RASTER] = value },
+    )
+
+    internal fun MutablePreferences.setNullableString(key: Preferences.Key<String>, value: String?) {
         if (value == null) remove(key) else this[key] = value
     }
 
@@ -134,6 +339,12 @@ class SettingsStore internal constructor(
             if (existing != null) return existing
             return synchronized(this) {
                 instance ?: SettingsStore(ctx.applicationContext.settingsDataStore).also { instance = it }
+            }
+        }
+
+        internal fun resetForTest() {
+            synchronized(this) {
+                instance = null
             }
         }
     }

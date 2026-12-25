@@ -1,15 +1,19 @@
 package com.cyberlap.btprint
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -20,9 +24,10 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Verifies that upgrading from 1.0.0 SharedPreferences ("iorder_print") to
- * Preferences DataStore preserves the chosen printer and every single setting.
+ * Verifies 1.0.0 SharedPreferences ("iorder_print") migration, defaults/clamps,
+ * rapid non-blocking Prefs writes, interrupted-thread safety, and corrupt-file recovery.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SettingsStoreMigrationTest {
@@ -53,14 +58,14 @@ class SettingsStoreMigrationTest {
             .putInt("raster", 1)
             .commit()
 
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         try {
             val ds = PreferenceDataStoreFactory.create(
                 migrations = listOf(SharedPreferencesMigration(ctx, SettingsStore.LEGACY_PREFS_NAME)),
                 scope = scope,
                 produceFile = { File(tempFolder.newFolder(), "migrated.preferences_pb") },
             )
-            val store = SettingsStore(ds)
+            val store = SettingsStore(ds, scope)
             val s = store.snapshot()
 
             assertEquals("00:11:22:33:44:55", s.printerMac)
@@ -86,13 +91,13 @@ class SettingsStoreMigrationTest {
 
     @Test
     fun freshInstallUsesExact100DefaultsAndClampsRanges() = runTest {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         try {
             val ds = PreferenceDataStoreFactory.create(
                 scope = scope,
                 produceFile = { File(tempFolder.newFolder(), "fresh.preferences_pb") },
             )
-            val store = SettingsStore(ds)
+            val store = SettingsStore(ds, scope)
             val defaults = store.snapshot()
 
             assertNull(defaults.printerMac)
@@ -131,6 +136,90 @@ class SettingsStoreMigrationTest {
             assertEquals("AA:BB:CC:DD:EE:FF", store.snapshot().printerMac)
             store.setPrinterMac(null)
             assertNull(store.snapshot().printerMac)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun rapidSequentialPrefsWritesKeepReadYourOwnWritesAndOrderedConvergence() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        try {
+            val ds = PreferenceDataStoreFactory.create(
+                scope = scope,
+                produceFile = { File(tempFolder.newFolder(), "rapid.preferences_pb") },
+            )
+            val store = SettingsStore(ds, scope)
+            val prefs = Prefs(store)
+
+            // Simulate dragging the darkness slider across every step plus selecting a printer.
+            for (v in 40..230 step 5) {
+                prefs.darkness = v
+                assertEquals(v, prefs.darkness)
+            }
+            prefs.printerMac = "11:22:33:44:55:66"
+            prefs.printerName = "Cozinha"
+            assertEquals("11:22:33:44:55:66", prefs.printerMac)
+            assertEquals("Cozinha", prefs.printerName)
+
+            val persisted = store.readPersisted()
+            assertEquals(230, persisted.darkness)
+            assertEquals("11:22:33:44:55:66", persisted.printerMac)
+            assertEquals("Cozinha", persisted.printerName)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun interruptedThreadCanReadAndWritePrefsWithoutThrowing() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        try {
+            val ds = PreferenceDataStoreFactory.create(
+                scope = scope,
+                produceFile = { File(tempFolder.newFolder(), "interrupted.preferences_pb") },
+            )
+            val store = SettingsStore(ds, scope)
+            val prefs = Prefs(store)
+
+            var readPaper = -1
+            var wasStillInterrupted = false
+            val worker = Thread {
+                Thread.currentThread().interrupt()
+                readPaper = prefs.paperMm
+                prefs.lastError = "Cancelled job error"
+                wasStillInterrupted = Thread.currentThread().isInterrupted
+            }
+            worker.start()
+            worker.join(5_000)
+
+            assertEquals(80, readPaper)
+            assertTrue(wasStillInterrupted)
+            assertEquals("Cancelled job error", store.readPersisted().lastError)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun corruptDataStoreFileRecoversToDefaults() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        try {
+            val file = File(tempFolder.newFolder(), "corrupt.preferences_pb")
+            file.writeBytes(byteArrayOf(0xFF.toByte(), 0x00, 0x7F, 0x42, 0x13))
+
+            val ds = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                scope = scope,
+                produceFile = { file },
+            )
+            val store = SettingsStore(ds, scope)
+            val s = store.snapshot()
+
+            assertNull(s.printerMac)
+            assertEquals(80, s.paperMm)
+            assertEquals(160, s.darkness)
+            assertEquals(true, s.autoCut)
         } finally {
             scope.cancel()
         }

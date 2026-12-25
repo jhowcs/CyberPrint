@@ -2,27 +2,40 @@ package com.cyberlap.btprint
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.cyberlap.btprint.escpos.EscPos
 import com.cyberlap.btprint.escpos.MonoBitmap
 import com.cyberlap.btprint.print.PrintPipeline
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.io.File
 import java.security.MessageDigest
 
 /**
  * Golden ESC/POS byte-output regression tests.
  * Proves that the same settings and bitmap input produce the exact same ESC/POS bytes
- * across the stack upgrade and UI redesign.
+ * across the stack upgrade and UI redesign, using an isolated test DataStore.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class EscPosGoldenTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private fun deterministicBitmap(width: Int = 32, height: Int = 40): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -81,7 +94,13 @@ class EscPosGoldenTest {
     @Test
     fun buildJobProducesIdenticalBytesAcrossSettingsProfiles() {
         val ctx = RuntimeEnvironment.getApplication()
-        val prefs = Prefs(ctx)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        val ds = PreferenceDataStoreFactory.create(
+            scope = scope,
+            produceFile = { File(tempFolder.newFolder(), "golden.preferences_pb") },
+        )
+        val prefs = Prefs(SettingsStore(ds, scope))
+        val pipeline = PrintPipeline(ctx, prefs)
         val bmp = deterministicBitmap()
         try {
             // Profile 1: 1.0.0 defaults (GS v 0 single raster, dark 160, margin 0, feed 5, cut on, drawer off, dither off)
@@ -96,7 +115,7 @@ class EscPosGoldenTest {
             prefs.singleRaster = true
             prefs.slowMode = false
 
-            val defaultChunks = PrintPipeline(ctx).buildJob(listOf(bmp))
+            val defaultChunks = pipeline.buildJob(listOf(bmp))
             // init, lineSpacingDefault, alignLeft, 1 raster chunk, feed(5), cut()
             assertEquals(6, defaultChunks.size)
             assertArrayEquals(EscPos.init, defaultChunks[0])
@@ -105,11 +124,11 @@ class EscPosGoldenTest {
             assertArrayEquals(EscPos.feed(5), defaultChunks[4])
             assertArrayEquals(EscPos.cut(), defaultChunks[5])
             // Repeated build with identical settings produces identical bytes
-            assertEquals(sha256(defaultChunks), sha256(PrintPipeline(ctx).buildJob(listOf(bmp))))
+            assertEquals(sha256(defaultChunks), sha256(pipeline.buildJob(listOf(bmp))))
 
             // Profile 2: Slow mode forces 32-row bands (34 trimmed rows -> 2 raster chunks)
             prefs.slowMode = true
-            val slowChunks = PrintPipeline(ctx).buildJob(listOf(bmp))
+            val slowChunks = pipeline.buildJob(listOf(bmp))
             assertEquals(7, slowChunks.size)
             assertTrue(sha256(slowChunks) != sha256(defaultChunks))
 
@@ -120,11 +139,12 @@ class EscPosGoldenTest {
             prefs.autoCut = false
             prefs.cashDrawer = true
             prefs.feedLines = 0
-            val legacyChunks = PrintPipeline(ctx).buildJob(listOf(bmp))
+            val legacyChunks = pipeline.buildJob(listOf(bmp))
             assertArrayEquals(EscPos.openDrawer(), legacyChunks.last())
-            assertEquals(sha256(legacyChunks), sha256(PrintPipeline(ctx).buildJob(listOf(bmp))))
+            assertEquals(sha256(legacyChunks), sha256(pipeline.buildJob(listOf(bmp))))
         } finally {
             bmp.recycle()
+            scope.cancel()
         }
     }
 }
