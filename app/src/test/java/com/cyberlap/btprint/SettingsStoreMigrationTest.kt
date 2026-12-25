@@ -224,4 +224,36 @@ class SettingsStoreMigrationTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun concurrentMultiThreadWritesConvergeBetweenMemoryAndDisk() = runTest {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        try {
+            val ds = PreferenceDataStoreFactory.create(
+                scope = scope,
+                produceFile = { File(tempFolder.newFolder(), "concurrent.preferences_pb") },
+            )
+            val store = SettingsStore(ds, scope)
+            val prefs = Prefs(store)
+            // Ensure initialized first
+            assertNull(store.snapshot().lastError)
+
+            val t1 = Thread {
+                for (i in 1..100) prefs.lastError = if (i % 2 == 0) null else "err-a-$i"
+            }
+            val t2 = Thread {
+                for (i in 1..100) prefs.lastError = if (i % 3 == 0) null else "err-b-$i"
+            }
+            t1.start()
+            t2.start()
+            t1.join(5_000)
+            t2.join(5_000)
+
+            val inMemory = store.snapshot().lastError
+            val onDisk = store.readPersisted().lastError
+            assertEquals(inMemory, onDisk)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

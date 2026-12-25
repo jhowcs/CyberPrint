@@ -163,8 +163,8 @@ class SettingsStore internal constructor(
             } else {
                 pendingStateTransforms += updateState
             }
+            writeQueue.trySend(WriteOp(updatePrefs))
         }
-        writeQueue.trySend(WriteOp(updatePrefs))
     }
 
     /** Suspends until initial load and all previously enqueued writes have flushed to DataStore. */
@@ -198,8 +198,8 @@ class SettingsStore internal constructor(
             } else {
                 pendingStateTransforms += updateState
             }
+            writeQueue.trySend(WriteOp(updatePrefs, done))
         }
-        writeQueue.send(WriteOp(updatePrefs, done))
         done.await()
     }
 

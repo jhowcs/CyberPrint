@@ -92,4 +92,148 @@
     <string name="state_collapsed">Fechado</string>
     <string name="status_chosen">Impressora escolhida. Imprima um teste para conferir.</string>
     <string name="version_label">Versão %1$s (%2$d)</string>
+
+    <!-- Redesign strings (used by Compose UI) -->
+    <string name="ds_back">Voltar</string>
+    <string name="ds_close">Fechar</string>
+    <string name="ds_status_ready">Pronta para imprimir</string>
+    <string name="ds_status_ready_connected">Conectada por Bluetooth.</string>
+    <string name="ds_status_ready_idle">Conecta na hora de imprimir.</string>
+    <string name="ds_status_no_answer">A impressora não responde</string>
+    <string name="ds_status_no_answer_text">Veja se ela está ligada e perto do celular.</string>
+    <string name="ds_status_bt_off">Bluetooth desligado</string>
+    <string name="ds_status_bt_off_text">Ligue para o celular encontrar a impressora.</string>
+    <string name="ds_status_permission">Falta uma permissão</string>
+    <string name="ds_status_permission_text">Permita “Dispositivos por perto” para usar a impressora.</string>
+    <string name="ds_status_none">Escolha a impressora</string>
+    <string name="ds_status_none_text">Ligue a impressora e deixe perto do celular.</string>
+
+    <string name="ds_action_test">Imprimir teste</string>
+    <string name="ds_action_connecting">Conectando…</string>
+    <string name="ds_action_printing">Imprimindo…</string>
+    <string name="ds_action_retry">Tentar de novo</string>
+    <string name="ds_action_bt_on">Ligar Bluetooth</string>
+    <string name="ds_action_allow">Permitir acesso</string>
+    <string name="ds_action_change">Trocar</string>
+    <string name="ds_action_change_cd">Trocar impressora</string>
+    <string name="ds_action_choose">Escolher impressora</string>
+    <string name="ds_action_pair">Parear nova impressora</string>
+
+    <string name="ds_test_question">O teste saiu certo?</string>
+    <string name="ds_yes">Sim</string>
+    <string name="ds_no">Não</string>
+
+    <string name="ds_paper_width">Largura do papel</string>
+    <string name="ds_section_phone">Neste celular</string>
+    <string name="ds_always_ready">Sempre pronto</string>
+    <string name="ds_always_ready_text">Mantém o app ligado para os recibos saírem na hora. Mostra uma notificação sem som.</string>
+    <string name="ds_always_ready_short">Mantém o app ligado, com uma notificação sem som.</string>
+    <string name="ds_battery">Bateria</string>
+    <string name="ds_battery_text">Evite que o Android feche o app.</string>
+
+    <string name="ds_section_help">Ajustes e ajuda</string>
+    <string name="ds_problems_row">Problemas na impressão?</string>
+    <string name="ds_problems_row_text">Recibo claro, cortado ou com símbolos estranhos.</string>
+    <string name="ds_all_settings">Todos os ajustes</string>
+    <string name="ds_all_settings_text">Intensidade, margem, corte, gaveta e mais.</string>
+    <string name="ds_all_settings_from_problems">Não achou o problema? Veja a lista completa.</string>
+    <string name="ds_all_settings_from_android">Corte, gaveta, intensidade e margem.</string>
+    <string name="ds_log_row">Registro para o suporte</string>
+    <string name="ds_version">Versão %1$s (%2$d)</string>
+
+    <string name="ds_picker_in_use">Em uso</string>
+    <string name="ds_picker_tap">Toque para usar</string>
+    <string name="ds_picker_rename">Renomear</string>
+    <string name="ds_picker_done">Pronto</string>
+    <string name="ds_picker_name_label">Nome da impressora neste celular</string>
+    <string name="ds_picker_not_found">Não achou a impressora?</string>
+    <string name="ds_picker_others">Outros aparelhos pareados (%1$d)</string>
+
+    <string name="ds_problems_title">Problemas na impressão</string>
+    <string name="ds_problems_intro">O que acontece com o recibo?</string>
+    <string name="ds_problem_dark">Sai muito claro ou muito escuro</string>
+    <string name="ds_problem_dark_text">Aumente para escurecer. Diminua se as letras borrarem.</string>
+    <string name="ds_problem_sides">Os lados saem cortados</string>
+    <string name="ds_problem_sides_text">Confira a largura do papel na tela inicial. Se estiver certa, aumente a margem.</string>
+    <string name="ds_problem_cut">O corte pega o fim do recibo</string>
+    <string name="ds_problem_cut_text">Aumente o papel que sai antes do corte.</string>
+    <string name="ds_problem_stops">Para no meio ou sai com símbolos</string>
+    <string name="ds_problem_stops_text">Algumas impressoras não acompanham o celular. O modo lento envia o recibo aos poucos.</string>
+    <string name="ds_problem_images">O logo ou as fotos saem ruins</string>
+    <string name="ds_problem_images_text">Troca os tons de cinza por pontinhos. Deixe desligado se só imprime texto.</string>
+
+    <string name="ds_group_print">Impressão</string>
+    <string name="ds_group_after">Depois de imprimir</string>
+    <string name="ds_group_connection">Conexão</string>
+    <string name="ds_group_technical">Técnico</string>
+
+    <string name="ds_darkness">Intensidade</string>
+    <string name="ds_darkness_text">Mais alta, mais escuro.</string>
+    <string name="ds_darkness_less">Clarear</string>
+    <string name="ds_darkness_more">Escurecer</string>
+    <string name="ds_margin">Margem lateral</string>
+    <string name="ds_margin_text">Se os lados saem cortados.</string>
+    <string name="ds_margin_less">Diminuir margem</string>
+    <string name="ds_margin_more">Aumentar margem</string>
+    <string name="ds_feed">Linhas no final</string>
+    <string name="ds_feed_text">Papel que sai depois do recibo.</string>
+    <string name="ds_feed_less">Diminuir linhas</string>
+    <string name="ds_feed_more">Aumentar linhas</string>
+    <string name="ds_dither">Melhorar imagens</string>
+    <string name="ds_dither_text">Para logos e fotos.</string>
+    <string name="ds_cut">Cortar o papel</string>
+    <string name="ds_cut_text">Corta no fim de cada impressão.</string>
+    <string name="ds_drawer">Abrir a gaveta de dinheiro</string>
+    <string name="ds_drawer_text">Se ela está ligada à impressora.</string>
+    <string name="ds_slow">Modo lento</string>
+    <string name="ds_slow_text">Para impressoras que param no meio.</string>
+    <string name="ds_keep_open">Manter conexão aberta</string>
+    <string name="ds_keep_open_text">O próximo recibo sai mais rápido.</string>
+    <string name="ds_image_command">Comando de imagem</string>
+    <string name="ds_image_command_text">Troque se saírem símbolos estranhos.</string>
+    <string name="ds_image_whole">Enviar imagem inteira</string>
+    <string name="ds_image_whole_text">Um só comando, em vez de faixas.</string>
+    <string name="ds_technical_note">Mude só com a ajuda do suporte.</string>
+    <string name="ds_scope_print">Vale para o teste e a impressão pelo Android. Para os recibos com um toque, mude em Impressora, no iOrder.</string>
+    <string name="ds_scope_all">Vale para todas as impressões.</string>
+
+    <string name="ds_android_title">Impressão pelo Android</string>
+    <string name="ds_android_row_text">Pelo menu do Chrome.</string>
+    <string name="ds_android_on">Ativada</string>
+    <string name="ds_android_off">Desativada</string>
+    <string name="ds_android_intro">Um segundo jeito de imprimir, pelo menu do Chrome. Os recibos com um toque do iOrder não precisam disto.</string>
+    <string name="ds_android_enable_title">Como ativar</string>
+    <string name="ds_android_enable_1">Toque no botão abaixo para abrir as configurações do Android.</string>
+    <string name="ds_android_enable_2">Ligue o iOrder Print na lista.</string>
+    <string name="ds_android_enable_action">Ativar no Android</string>
+    <string name="ds_android_use_title">Como imprimir</string>
+    <string name="ds_android_use_1">No Chrome, abra o menu e toque em Compartilhar.</string>
+    <string name="ds_android_use_2">Toque em Imprimir e escolha a impressora.</string>
+    <string name="ds_android_settings">Abrir configurações do Android</string>
+
+    <string name="ds_log_title">Registro</string>
+    <string name="ds_log_intro">Se algo der errado, compartilhe este registro com o suporte.</string>
+    <string name="ds_log_share">Compartilhar registro</string>
+    <string name="ds_log_refresh">Atualizar</string>
+    <string name="ds_log_clear">Limpar</string>
+    <string name="ds_log_summary">Resumo</string>
+    <string name="ds_log_full">Completo</string>
+    <string name="ds_log_empty">Nenhum evento ainda</string>
+    <string name="ds_log_empty_text">Imprima um teste e volte aqui para ver o que aconteceu.</string>
+    <string name="ds_log_clear_title">Limpar o registro?</string>
+    <string name="ds_log_clear_text">Todos os eventos salvos neste celular serão apagados. Se o suporte pediu o registro, compartilhe antes.</string>
+    <string name="ds_cancel">Cancelar</string>
+    <string name="ds_log_today">Hoje, %1$s</string>
+
+    <!-- Resumo structured events -->
+    <string name="ds_event_always_ready_title">Sempre pronto ligado</string>
+    <string name="ds_event_always_ready_text">O app está esperando recibos.</string>
+    <string name="ds_event_test_sent_title">Teste enviado</string>
+    <string name="ds_event_receipt_sent_title">Recibo do iOrder enviado</string>
+    <string name="ds_event_connected_seconds">A conexão levou %1$s segundos.</string>
+    <string name="ds_event_reused_connection">Usou a conexão que já estava aberta.</string>
+    <string name="ds_event_fallback_title">A primeira conexão falhou</string>
+    <string name="ds_event_fallback_text">O app tentou de outro jeito e conectou.</string>
+    <string name="ds_event_failed_title">A impressora não respondeu</string>
+    <string name="ds_event_failed_text">Veja se ela está ligada e perto do celular.</string>
 </resources>

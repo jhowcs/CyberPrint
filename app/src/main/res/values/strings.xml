@@ -92,4 +92,148 @@
     <string name="state_collapsed">Collapsed</string>
     <string name="status_chosen">Printer selected. Print a test to check it.</string>
     <string name="version_label">Version %1$s (%2$d)</string>
+
+    <!-- Redesign strings (used by Compose UI) -->
+    <string name="ds_back">Back</string>
+    <string name="ds_close">Close</string>
+    <string name="ds_status_ready">Ready to print</string>
+    <string name="ds_status_ready_connected">Connected by Bluetooth.</string>
+    <string name="ds_status_ready_idle">Connects when you print.</string>
+    <string name="ds_status_no_answer">The printer isn\'t responding</string>
+    <string name="ds_status_no_answer_text">Check that it is on and near the phone.</string>
+    <string name="ds_status_bt_off">Bluetooth is off</string>
+    <string name="ds_status_bt_off_text">Turn it on so the phone can find the printer.</string>
+    <string name="ds_status_permission">A permission is missing</string>
+    <string name="ds_status_permission_text">Allow “Nearby devices” to use the printer.</string>
+    <string name="ds_status_none">Choose the printer</string>
+    <string name="ds_status_none_text">Turn the printer on and keep it near the phone.</string>
+
+    <string name="ds_action_test">Test print</string>
+    <string name="ds_action_connecting">Connecting…</string>
+    <string name="ds_action_printing">Printing…</string>
+    <string name="ds_action_retry">Try again</string>
+    <string name="ds_action_bt_on">Turn on Bluetooth</string>
+    <string name="ds_action_allow">Allow access</string>
+    <string name="ds_action_change">Change</string>
+    <string name="ds_action_change_cd">Change printer</string>
+    <string name="ds_action_choose">Choose printer</string>
+    <string name="ds_action_pair">Pair new printer</string>
+
+    <string name="ds_test_question">Did the test come out right?</string>
+    <string name="ds_yes">Yes</string>
+    <string name="ds_no">No</string>
+
+    <string name="ds_paper_width">Paper width</string>
+    <string name="ds_section_phone">On this phone</string>
+    <string name="ds_always_ready">Always ready</string>
+    <string name="ds_always_ready_text">Keeps the app running so receipts print right away. Shows a silent notification.</string>
+    <string name="ds_always_ready_short">Keeps the app running, with a silent notification.</string>
+    <string name="ds_battery">Battery</string>
+    <string name="ds_battery_text">Stop Android from closing the app.</string>
+
+    <string name="ds_section_help">Settings and help</string>
+    <string name="ds_problems_row">Printing problems?</string>
+    <string name="ds_problems_row_text">Receipt too light, cut off or with strange symbols.</string>
+    <string name="ds_all_settings">All settings</string>
+    <string name="ds_all_settings_text">Darkness, margin, cut, drawer and more.</string>
+    <string name="ds_all_settings_from_problems">Can\'t find the problem? See the full list.</string>
+    <string name="ds_all_settings_from_android">Cut, drawer, darkness and margin.</string>
+    <string name="ds_log_row">Log for support</string>
+    <string name="ds_version">Version %1$s (%2$d)</string>
+
+    <string name="ds_picker_in_use">In use</string>
+    <string name="ds_picker_tap">Tap to use</string>
+    <string name="ds_picker_rename">Rename</string>
+    <string name="ds_picker_done">Done</string>
+    <string name="ds_picker_name_label">Printer name on this phone</string>
+    <string name="ds_picker_not_found">Can\'t find the printer?</string>
+    <string name="ds_picker_others">Other paired devices (%1$d)</string>
+
+    <string name="ds_problems_title">Printing problems</string>
+    <string name="ds_problems_intro">What happens to the receipt?</string>
+    <string name="ds_problem_dark">Too light or too dark</string>
+    <string name="ds_problem_dark_text">Raise it to print darker. Lower it if letters smudge.</string>
+    <string name="ds_problem_sides">The sides are cut off</string>
+    <string name="ds_problem_sides_text">Check the paper width on the home screen. If it is right, raise the margin.</string>
+    <string name="ds_problem_cut">The cut goes through the end</string>
+    <string name="ds_problem_cut_text">Feed more paper before the cut.</string>
+    <string name="ds_problem_stops">Stops halfway or prints symbols</string>
+    <string name="ds_problem_stops_text">Some printers can\'t keep up. Slow mode sends the receipt bit by bit.</string>
+    <string name="ds_problem_images">The logo or photos look bad</string>
+    <string name="ds_problem_images_text">Turns greys into small dots. Leave it off if you only print text.</string>
+
+    <string name="ds_group_print">Printing</string>
+    <string name="ds_group_after">After printing</string>
+    <string name="ds_group_connection">Connection</string>
+    <string name="ds_group_technical">Technical</string>
+
+    <string name="ds_darkness">Darkness</string>
+    <string name="ds_darkness_text">Higher is darker.</string>
+    <string name="ds_darkness_less">Lighter</string>
+    <string name="ds_darkness_more">Darker</string>
+    <string name="ds_margin">Side margin</string>
+    <string name="ds_margin_text">If the sides are cut off.</string>
+    <string name="ds_margin_less">Decrease margin</string>
+    <string name="ds_margin_more">Increase margin</string>
+    <string name="ds_feed">Lines at the end</string>
+    <string name="ds_feed_text">Paper fed after the receipt.</string>
+    <string name="ds_feed_less">Fewer lines</string>
+    <string name="ds_feed_more">More lines</string>
+    <string name="ds_dither">Improve images</string>
+    <string name="ds_dither_text">For logos and photos.</string>
+    <string name="ds_cut">Cut the paper</string>
+    <string name="ds_cut_text">Cuts at the end of each print.</string>
+    <string name="ds_drawer">Open the cash drawer</string>
+    <string name="ds_drawer_text">If it is connected to the printer.</string>
+    <string name="ds_slow">Slow mode</string>
+    <string name="ds_slow_text">For printers that stop halfway.</string>
+    <string name="ds_keep_open">Keep the connection open</string>
+    <string name="ds_keep_open_text">The next receipt prints faster.</string>
+    <string name="ds_image_command">Image command</string>
+    <string name="ds_image_command_text">Change it if strange symbols print.</string>
+    <string name="ds_image_whole">Send the whole image</string>
+    <string name="ds_image_whole_text">One command instead of bands.</string>
+    <string name="ds_technical_note">Change only with help from support.</string>
+    <string name="ds_scope_print">Applies to the test and Android printing. For one-tap receipts, change it in Printer, in iOrder.</string>
+    <string name="ds_scope_all">Applies to every print.</string>
+
+    <string name="ds_android_title">Android printing</string>
+    <string name="ds_android_row_text">From the Chrome menu.</string>
+    <string name="ds_android_on">On</string>
+    <string name="ds_android_off">Off</string>
+    <string name="ds_android_intro">A second way to print, from the Chrome menu. One-tap receipts from iOrder don\'t need it.</string>
+    <string name="ds_android_enable_title">How to turn it on</string>
+    <string name="ds_android_enable_1">Tap the button below to open Android settings.</string>
+    <string name="ds_android_enable_2">Turn on iOrder Print in the list.</string>
+    <string name="ds_android_enable_action">Turn on in Android</string>
+    <string name="ds_android_use_title">How to print</string>
+    <string name="ds_android_use_1">In Chrome, open the menu and tap Share.</string>
+    <string name="ds_android_use_2">Tap Print and choose the printer.</string>
+    <string name="ds_android_settings">Open Android settings</string>
+
+    <string name="ds_log_title">Log</string>
+    <string name="ds_log_intro">If something goes wrong, share this log with support.</string>
+    <string name="ds_log_share">Share log</string>
+    <string name="ds_log_refresh">Refresh</string>
+    <string name="ds_log_clear">Clear</string>
+    <string name="ds_log_summary">Summary</string>
+    <string name="ds_log_full">Full</string>
+    <string name="ds_log_empty">No events yet</string>
+    <string name="ds_log_empty_text">Print a test and come back to see what happened.</string>
+    <string name="ds_log_clear_title">Clear the log?</string>
+    <string name="ds_log_clear_text">Every event saved on this phone will be deleted. If support asked for the log, share it first.</string>
+    <string name="ds_cancel">Cancel</string>
+    <string name="ds_log_today">Today, %1$s</string>
+
+    <!-- Resumo structured events -->
+    <string name="ds_event_always_ready_title">Always ready on</string>
+    <string name="ds_event_always_ready_text">The app is waiting for receipts.</string>
+    <string name="ds_event_test_sent_title">Test sent</string>
+    <string name="ds_event_receipt_sent_title">iOrder receipt sent</string>
+    <string name="ds_event_connected_seconds">Connecting took %1$s seconds.</string>
+    <string name="ds_event_reused_connection">Used the connection that was already open.</string>
+    <string name="ds_event_fallback_title">First connection failed</string>
+    <string name="ds_event_fallback_text">The app tried another method and connected.</string>
+    <string name="ds_event_failed_title">The printer didn\'t respond</string>
+    <string name="ds_event_failed_text">Check that it is on and near the phone.</string>
 </resources>
